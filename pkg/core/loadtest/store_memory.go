@@ -1,0 +1,248 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package loadtest
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"sort"
+	"strconv"
+	"sync"
+	"time"
+)
+
+// MemoryStore provides non-persistent in-memory task and report storage for dev/testing.
+type MemoryStore struct {
+	mu           sync.RWMutex
+	lastTaskID   int64
+	tasks        map[string]*Task
+	reportsByID  map[string]*Report
+	reportByTask map[string]string
+}
+
+var _ Store = (*MemoryStore)(nil)
+
+func NewMemoryStore() *MemoryStore {
+	return &MemoryStore{
+		tasks:        make(map[string]*Task),
+		reportsByID:  make(map[string]*Report),
+		reportByTask: make(map[string]string),
+	}
+}
+
+func (s *MemoryStore) IsPersistent() bool {
+	return false
+}
+
+func (s *MemoryStore) CreateTask(_ context.Context, task *Task) error {
+	if task == nil || task.TaskID != "" {
+		return fmt.Errorf("new task must have no ID")
+	}
+	cloned, err := cloneTask(task)
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.lastTaskID++
+	task.TaskID = strconv.FormatInt(s.lastTaskID, 10)
+	cloned.TaskID = task.TaskID
+	s.tasks[cloned.TaskID] = cloned
+	return nil
+}
+
+func (s *MemoryStore) UpdateTask(_ context.Context, task *Task) error {
+	if task == nil || task.TaskID == "" {
+		return fmt.Errorf("task or taskId is empty")
+	}
+	cloned, err := cloneTask(task)
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, exists := s.tasks[cloned.TaskID]; !exists {
+		return ErrTaskNotFound
+	}
+	s.tasks[cloned.TaskID] = cloned
+	return nil
+}
+
+func (s *MemoryStore) GetTask(_ context.Context, taskID string) (*Task, error) {
+	s.mu.RLock()
+	task, exists := s.tasks[taskID]
+	s.mu.RUnlock()
+	if !exists {
+		return nil, ErrTaskNotFound
+	}
+	return cloneTask(task)
+}
+
+func (s *MemoryStore) ListTasks(_ context.Context, filter ListTasksFilter) (*TaskPageResult, error) {
+	s.mu.RLock()
+	matched := make([]*Task, 0, len(s.tasks))
+	for _, task := range s.tasks {
+		if filter.Mesh != "" && task.Target.Mesh != filter.Mesh {
+			continue
+		}
+		if filter.ServiceName != "" && task.Target.ServiceName != filter.ServiceName {
+			continue
+		}
+		if filter.Group != "" && task.Target.Group != filter.Group {
+			continue
+		}
+		if filter.Version != "" && task.Target.Version != filter.Version {
+			continue
+		}
+		if filter.Status != "" && task.Status != filter.Status {
+			continue
+		}
+		cloned, err := cloneTask(task)
+		if err != nil {
+			s.mu.RUnlock()
+			return nil, err
+		}
+		matched = append(matched, cloned)
+	}
+	s.mu.RUnlock()
+
+	sort.Slice(matched, func(i, j int) bool {
+		if !matched[i].CreatedAt.Equal(matched[j].CreatedAt) {
+			return matched[i].CreatedAt.After(matched[j].CreatedAt)
+		}
+		a, b := matched[i].TaskID, matched[j].TaskID
+		if len(a) != len(b) { // Decimal IDs without leading zeroes.
+			return len(a) > len(b)
+		}
+		return a > b
+	})
+
+	total := int64(len(matched))
+	offset := filter.PageOffset
+	if offset < 0 {
+		offset = 0
+	}
+	pageSize := filter.PageSize
+	if pageSize <= 0 {
+		pageSize = 20
+	}
+	if offset >= len(matched) {
+		return &TaskPageResult{Total: total, Items: []*Task{}}, nil
+	}
+	end := offset + pageSize
+	if end > len(matched) {
+		end = len(matched)
+	}
+	return &TaskPageResult{
+		Total: total,
+		Items: matched[offset:end],
+	}, nil
+}
+
+func (s *MemoryStore) SaveReport(_ context.Context, report *Report) error {
+	if report == nil || report.ReportID == "" || report.TaskID == "" {
+		return fmt.Errorf("report, reportId, or taskId is empty")
+	}
+	cloned, err := cloneReport(report)
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.reportsByID[cloned.ReportID] = cloned
+	s.reportByTask[cloned.TaskID] = cloned.ReportID
+	return nil
+}
+
+func (s *MemoryStore) GetReportByTaskID(_ context.Context, taskID string) (*Report, error) {
+	s.mu.RLock()
+	reportID, exists := s.reportByTask[taskID]
+	if !exists {
+		s.mu.RUnlock()
+		return nil, ErrReportNotFound
+	}
+	report, ok := s.reportsByID[reportID]
+	s.mu.RUnlock()
+	if !ok {
+		return nil, ErrReportNotFound
+	}
+	return cloneReport(report)
+}
+
+func (s *MemoryStore) GetReportByID(_ context.Context, reportID string) (*Report, error) {
+	s.mu.RLock()
+	report, ok := s.reportsByID[reportID]
+	s.mu.RUnlock()
+	if !ok {
+		return nil, ErrReportNotFound
+	}
+	return cloneReport(report)
+}
+
+func (s *MemoryStore) MarkIncompleteTasksInterrupted(_ context.Context, reason string) (int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := time.Now().UTC()
+	var count int64
+	for _, task := range s.tasks {
+		if !task.Status.IsTerminal() {
+			task.Status = StatusInterrupted
+			task.IsPartial = true
+			if task.ErrorMessage == "" {
+				task.ErrorMessage = reason
+			}
+			task.FinishedAt = &now
+			task.UpdatedAt = now
+			count++
+		}
+	}
+	return count, nil
+}
+
+func cloneTask(task *Task) (*Task, error) {
+	if task == nil {
+		return nil, nil
+	}
+	payloadCopy := task.Payload
+	data, err := json.Marshal(task)
+	if err != nil {
+		return nil, err
+	}
+	var out Task
+	if err := json.Unmarshal(data, &out); err != nil {
+		return nil, err
+	}
+	out.Payload = payloadCopy
+	return &out, nil
+}
+
+func cloneReport(report *Report) (*Report, error) {
+	if report == nil {
+		return nil, nil
+	}
+	data, err := json.Marshal(report)
+	if err != nil {
+		return nil, err
+	}
+	var out Report
+	if err := json.Unmarshal(data, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}

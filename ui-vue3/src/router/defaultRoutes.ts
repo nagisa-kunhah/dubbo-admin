@@ -299,6 +299,16 @@ export const routes: Readonly<RouteRecordType[]> = [
                 }
               },
               {
+                path: '/loadtest/:pathId/:group?/:version?',
+                name: 'loadtest',
+                component: () => import('../views/resources/services/tabs/loadtest.vue'),
+                meta: {
+                  tab: true,
+                  back: '/resources/services/list',
+                  icon: 'material-symbols:speed-outline'
+                }
+              },
+              {
                 path: '/topology/:pathId/:group?/:version?',
                 name: 'topology',
                 component: () => import('../views/resources/services/tabs/topology.vue'),

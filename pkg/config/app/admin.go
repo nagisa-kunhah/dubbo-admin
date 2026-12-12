@@ -28,6 +28,7 @@ import (
 	"github.com/apache/dubbo-admin/pkg/config/discovery"
 	"github.com/apache/dubbo-admin/pkg/config/engine"
 	"github.com/apache/dubbo-admin/pkg/config/eventbus"
+	"github.com/apache/dubbo-admin/pkg/config/loadtest"
 	"github.com/apache/dubbo-admin/pkg/config/log"
 	"github.com/apache/dubbo-admin/pkg/config/observability"
 	"github.com/apache/dubbo-admin/pkg/config/store"
@@ -55,6 +56,8 @@ type AdminConfig struct {
 	// RuleVersioning records lightweight audit history for governor-managed traffic rules.
 	// Live rule state remains in ResourceManager/registry.
 	RuleVersioning *versioning.Config `json:"ruleVersioning,omitempty" yaml:"ruleVersioning,omitempty"`
+	// LoadTest configures the built-in RPC load testing subsystem.
+	LoadTest *loadtest.Config `json:"loadTest,omitempty" yaml:"loadTest,omitempty"`
 }
 
 var _ = &AdminConfig{}
@@ -69,6 +72,7 @@ var DefaultAdminConfig = func() AdminConfig {
 		Diagnostics:    diagnostics.DefaultDiagnosticsConfig(),
 		EventBus:       &eventBusCfg,
 		RuleVersioning: versioning.Default(),
+		LoadTest:       loadtest.Default(),
 	}
 }
 
@@ -88,6 +92,10 @@ func (c *AdminConfig) Sanitize() {
 		c.RuleVersioning = versioning.Default()
 	}
 	c.RuleVersioning.Sanitize()
+	if c.LoadTest == nil {
+		c.LoadTest = loadtest.Default()
+	}
+	c.LoadTest.Sanitize()
 }
 
 func (c *AdminConfig) PreProcess() error {
@@ -105,6 +113,9 @@ func (c *AdminConfig) PreProcess() error {
 	if c.RuleVersioning == nil {
 		c.RuleVersioning = versioning.Default()
 	}
+	if c.LoadTest == nil {
+		c.LoadTest = loadtest.Default()
+	}
 	return multierr.Combine(
 		c.Engine.PreProcess(),
 		discoveryPreProcess(),
@@ -114,6 +125,7 @@ func (c *AdminConfig) PreProcess() error {
 		c.Diagnostics.PreProcess(),
 		c.Log.PreProcess(),
 		c.RuleVersioning.PreProcess(),
+		c.LoadTest.PreProcess(),
 	)
 }
 
@@ -132,6 +144,9 @@ func (c *AdminConfig) PostProcess() error {
 	if c.RuleVersioning == nil {
 		c.RuleVersioning = versioning.Default()
 	}
+	if c.LoadTest == nil {
+		c.LoadTest = loadtest.Default()
+	}
 	return multierr.Combine(
 		c.Engine.PostProcess(),
 		discoveryPostProcess(),
@@ -141,6 +156,7 @@ func (c *AdminConfig) PostProcess() error {
 		c.Diagnostics.PostProcess(),
 		c.Log.PostProcess(),
 		c.RuleVersioning.PostProcess(),
+		c.LoadTest.PostProcess(),
 	)
 }
 
@@ -200,6 +216,11 @@ func (c *AdminConfig) Validate() error {
 		c.RuleVersioning = versioning.Default()
 	} else if err := c.RuleVersioning.Validate(); err != nil {
 		return bizerror.Wrap(err, bizerror.ConfigError, "versioning config validation failed")
+	}
+	if c.LoadTest == nil {
+		c.LoadTest = loadtest.Default()
+	} else if err := c.LoadTest.Validate(); err != nil {
+		return bizerror.Wrap(err, bizerror.ConfigError, "loadTest config validation failed")
 	}
 	return nil
 }

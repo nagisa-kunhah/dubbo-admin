@@ -167,6 +167,17 @@ func InitRouter(r *gin.Engine, ctx consolectx.Context) error {
 		tagRule.DELETE("/:ruleName", handler.DeleteTagRuleWithRuleName(ctx))
 	}
 
+	{
+		loadtestGroup := protected.Group("/loadtest")
+		loadtestGroup.GET("/engines", handler.GetLoadTestEngines(ctx))
+		loadtestGroup.POST("/tasks", handler.CreateLoadTestTask(ctx))
+		loadtestGroup.GET("/tasks", handler.ListLoadTestTasks(ctx))
+		loadtestGroup.GET("/tasks/:taskId", handler.GetLoadTestTask(ctx))
+		loadtestGroup.POST("/tasks/:taskId/stop", handler.StopLoadTestTask(ctx))
+		loadtestGroup.GET("/tasks/:taskId/report", handler.GetLoadTestTaskReport(ctx))
+		loadtestGroup.GET("/reports/:reportId", handler.GetLoadTestReportByID(ctx))
+	}
+
 	protected.GET("/prometheus", handler.GetPrometheus(ctx))
 	protected.GET("/search", handler.BannerGlobalSearch(ctx))
 	protected.GET("/overview", handler.ClusterOverview(ctx))
