@@ -20,6 +20,7 @@
       <a-tabs v-model:activeKey="activeSubTab">
         <a-tab-pane key="config" :tab="$t('loadtestDomain.configTab')">
           <LoadTestConfigPanel
+            ref="configPanel"
             :service-name="serviceName"
             :group="group"
             :version="version"
@@ -40,7 +41,11 @@
         </a-tab-pane>
 
         <a-tab-pane key="report" :tab="$t('loadtestDomain.reportTab')">
-          <LoadTestReportPanel :task-id="selectedTaskId" @updated="historyRefreshToken++" />
+          <LoadTestReportPanel
+            @reuse="reuse"
+            :task-id="selectedTaskId"
+            @updated="historyRefreshToken++"
+          />
         </a-tab-pane>
       </a-tabs>
     </a-card>
@@ -63,6 +68,11 @@ defineOptions({
   name: 'ServiceLoadTestTab'
 })
 
+const configPanel = ref<InstanceType<typeof LoadTestConfigPanel>>()
+function reuse(load: LoadTestTask['load']) {
+  activeSubTab.value = 'config'
+  configPanel.value?.reuse(load)
+}
 const route = useRoute()
 const serviceName = computed(() => (route.params.pathId as string) || '')
 const group = computed(() => (route.params.group as string) || '')

@@ -101,9 +101,13 @@
               danger
               size="small"
               :loading="stoppingId === record.taskId"
-              @click="handleStop(record.taskId)"
+              @click="handleStop(record.taskId, record.status)"
             >
-              {{ $t('loadtestDomain.stopTask') }}
+              {{
+                record.status === 'queued'
+                  ? $t('loadtestDomain.cancelQueue')
+                  : $t('loadtestDomain.stopTask')
+              }}
             </a-button>
           </a-space>
         </template>
@@ -113,6 +117,7 @@
 </template>
 
 <script setup lang="ts">
+import { useConfirmation } from './confirmation'
 import { computed, ref, watch } from 'vue'
 import dayjs from 'dayjs'
 import { message } from 'ant-design-vue'
@@ -140,6 +145,7 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
+const confirmAction = useConfirmation()
 const meshStore = useMeshStore()
 
 const loading = ref(false)
@@ -243,12 +249,21 @@ const onTableChange = (pag: any) => {
   fetchTasks()
 }
 
-const handleStop = async (taskId: string) => {
+const handleStop = async (taskId: string, status: string) => {
+  if (
+    !(await confirmAction(
+      t(status === 'queued' ? 'loadtestDomain.cancelConfirm' : 'loadtestDomain.stopConfirm')
+    )) ||
+    !tasks.value.some((x) => x.taskId === taskId && x.status === status)
+  )
+    return
   stoppingId.value = taskId
   try {
     await stopLoadTestTaskAPI(taskId)
     message.success(t('loadtestDomain.stopRequested'))
     await fetchTasks()
+  } catch {
+    message.error(t('loadtestDomain.failedAction'))
   } finally {
     stoppingId.value = null
   }

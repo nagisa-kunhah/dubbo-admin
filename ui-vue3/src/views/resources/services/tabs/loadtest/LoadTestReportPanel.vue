@@ -55,10 +55,17 @@
                 :loading="stopping"
                 @click="handleStop"
               >
-                {{ $t('loadtestDomain.stopTask') }}
+                {{
+                  report.task.status === 'queued'
+                    ? $t('loadtestDomain.cancelQueue')
+                    : $t('loadtestDomain.stopTask')
+                }}
               </a-button>
-              <a-button disabled>
-                {{ $t('loadtestDomain.exportPlaceholder') }}
+              <a-button @click="emit('reuse', report.task.load)">{{
+                $t('loadtestDomain.reuse')
+              }}</a-button>
+              <a-button @click="printReport">
+                {{ $t('loadtestDomain.printReport') }}
               </a-button>
             </a-space>
           </div>
@@ -77,7 +84,13 @@
           v-if="!report.hasMeasurement || !report.summary"
           type="info"
           show-icon
-          :message="$t('loadtestDomain.waitingMeasurement')"
+          :message="
+            $t(
+              isLoadTestTerminal(report.task.status)
+                ? 'loadtestDomain.noSamples'
+                : 'loadtestDomain.waitingMeasurement'
+            )
+          "
           style="margin-bottom: 16px"
         />
 
@@ -243,6 +256,7 @@
 </template>
 
 <script setup lang="ts">
+import { useConfirmation } from './confirmation'
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import dayjs from 'dayjs'
 import { Chart } from '@antv/g2'
@@ -263,10 +277,13 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   (e: 'updated'): void
+  (e: 'reuse', load: LoadTestReport['task']['load']): void
 }>()
 
 const { t } = useI18n()
+const confirmAction = useConfirmation()
 
+const printReport = () => window.print()
 const initialLoading = ref(false)
 const stopping = ref(false)
 const report = ref<LoadTestReport | null>(null)
@@ -454,12 +471,24 @@ const startPolling = () => {
 
 const handleStop = async () => {
   if (!props.taskId) return
+  const taskId = props.taskId
+  const status = report.value?.task.status
+  if (
+    !(await confirmAction(
+      t(status === 'queued' ? 'loadtestDomain.cancelConfirm' : 'loadtestDomain.stopConfirm')
+    )) ||
+    props.taskId !== taskId ||
+    report.value?.task.status !== status
+  )
+    return
   stopping.value = true
   try {
     await stopLoadTestTaskAPI(props.taskId)
     message.success(t('loadtestDomain.stopRequested'))
     await fetchReport(false)
     emit('updated')
+  } catch {
+    message.error(t('loadtestDomain.failedAction'))
   } finally {
     stopping.value = false
   }

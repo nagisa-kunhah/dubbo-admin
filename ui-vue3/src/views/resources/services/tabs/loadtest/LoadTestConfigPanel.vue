@@ -102,27 +102,6 @@
             />
           </a-form-item>
         </a-col>
-        <a-col :xs="12" :md="6">
-          <a-form-item :label="$t('loadtestDomain.warmupSec')">
-            <a-input-number
-              v-model:value="form.warmupSec"
-              :min="0"
-              :max="enginesMeta?.maxWarmupSeconds || 300"
-              style="width: 100%"
-            />
-          </a-form-item>
-        </a-col>
-        <a-col :xs="12" :md="6">
-          <a-form-item :label="$t('loadtestDomain.timeoutMs')">
-            <a-input-number
-              v-model:value="form.timeoutMs"
-              :min="100"
-              :max="60000"
-              :step="500"
-              style="width: 100%"
-            />
-          </a-form-item>
-        </a-col>
       </a-row>
 
       <a-form-item :label="$t('loadtestDomain.payloadMode')">
@@ -141,6 +120,9 @@
         />
       </a-form-item>
       <a-form-item v-else>
+        <a-upload accept=".jsonl" :show-upload-list="false" :before-upload="selectFile"
+          ><a-button>{{ $t('loadtestDomain.payloadJsonl') }} ↑</a-button></a-upload
+        >
         <a-textarea
           v-model:value="form.datasetText"
           :rows="6"
@@ -149,21 +131,52 @@
         />
       </a-form-item>
 
-      <a-form-item :label="$t('loadtestDomain.attachments')">
-        <div v-for="(item, idx) in attachmentRows" :key="idx" class="attachment-row">
-          <a-input v-model:value="item.key" placeholder="Key" style="width: 220px" />
-          <a-input v-model:value="item.value" placeholder="Value" style="width: 260px" />
-          <a-button type="text" danger @click="removeAttachment(idx)">
-            <template #icon><minus-circle-outlined /></template>
-          </a-button>
-        </div>
-        <a-button type="dashed" size="small" @click="addAttachment">
-          <template #icon><plus-outlined /></template>
-          + Attachment
-        </a-button>
-      </a-form-item>
-
-      <a-space size="middle">
+      <a-collapse style="margin-bottom: 16px"
+        ><a-collapse-panel key="advanced" :header="$t('loadtestDomain.advanced')">
+          <a-row :gutter="16">
+            <a-col :xs="12" :md="6">
+              <a-form-item :label="$t('loadtestDomain.warmupSec')">
+                <a-input-number
+                  v-model:value="form.warmupSec"
+                  :min="0"
+                  :max="enginesMeta?.maxWarmupSeconds || 300"
+                  style="width: 100%"
+                />
+              </a-form-item>
+            </a-col>
+            <a-col :xs="12" :md="6">
+              <a-form-item :label="$t('loadtestDomain.timeoutMs')">
+                <a-input-number
+                  v-model:value="form.timeoutMs"
+                  :min="100"
+                  :max="60000"
+                  :step="500"
+                  style="width: 100%"
+                />
+              </a-form-item>
+            </a-col>
+          </a-row>
+          <a-form-item :label="$t('loadtestDomain.attachments')">
+            <div v-for="(item, idx) in attachmentRows" :key="idx" class="attachment-row">
+              <a-input v-model:value="item.key" placeholder="Key" style="width: 220px" />
+              <a-input v-model:value="item.value" placeholder="Value" style="width: 260px" />
+              <a-button type="text" danger @click="removeAttachment(idx)">
+                <template #icon><minus-circle-outlined /></template>
+              </a-button>
+            </div>
+            <a-button type="dashed" size="small" @click="addAttachment">
+              <template #icon><plus-outlined /></template>
+              + Attachment
+            </a-button>
+          </a-form-item>
+        </a-collapse-panel></a-collapse
+      >
+      <a-alert v-if="disabledReason" type="warning" show-icon :message="disabledReason" />
+      <a-alert type="info" :message="plan" style="margin-bottom: 16px" />
+      <a-space wrap size="middle">
+        <a-button :disabled="!selectedMethod" @click="validate">{{
+          $t('loadtestDomain.validate')
+        }}</a-button>
         <a-button :loading="preflightLoading" :disabled="!canPreflight" @click="handlePreflight">
           {{ $t('loadtestDomain.preflightBtn') }}
         </a-button>
@@ -185,7 +198,9 @@
 </template>
 
 <script setup lang="ts">
+import { useConfirmation } from './confirmation'
 import { computed, reactive, ref, watch } from 'vue'
+import { parsePayload, takeDraft } from './payload'
 import { message } from 'ant-design-vue'
 import { MinusCircleOutlined, PlusOutlined } from '@ant-design/icons-vue'
 import { useI18n } from 'vue-i18n'
@@ -234,6 +249,7 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
+const confirmAction = useConfirmation()
 const meshStore = useMeshStore()
 
 const loadingMethods = ref(false)
@@ -300,13 +316,39 @@ const providerOptions = computed(() =>
   }))
 )
 
-const canPreflight = computed(() => Boolean(selectedMethod.value && form.instanceName))
+const plan = computed(() =>
+  t('loadtestDomain.plan', {
+    n: form.concurrency,
+    w: form.warmupSec,
+    d: form.durationSec,
+    timeout: form.timeoutMs
+  })
+)
+const validNumber = (n: number, min: number, max: number) =>
+  Number.isInteger(n) && n >= min && n <= max
+const canPreflight = computed(
+  () =>
+    !!meshStore.mesh &&
+    !loadingMethods.value &&
+    !!selectedMethod.value &&
+    providerInstances.value.some((x) => x.name === form.instanceName) &&
+    validNumber(form.timeoutMs, 100, 60000)
+)
 const canSubmit = computed(
   () =>
-    Boolean(selectedMethod.value && form.instanceName) &&
-    Boolean(selectedEngineInfo.value?.available)
+    canPreflight.value &&
+    selectedEngineInfo.value?.available &&
+    validNumber(form.concurrency, 1, props.enginesMeta?.maxConcurrency ?? 500) &&
+    validNumber(form.durationSec, 1, props.enginesMeta?.maxDurationSeconds ?? 3600) &&
+    validNumber(form.warmupSec, 0, props.enginesMeta?.maxWarmupSeconds ?? 300)
 )
-
+const disabledReason = computed(() => {
+  if (loadingMethods.value) return ''
+  if (!validNumber(form.timeoutMs, 100, 60000)) return t('loadtestDomain.timeoutHint')
+  if (!canPreflight.value) return t('loadtestDomain.missing')
+  if (!selectedEngineInfo.value) return t('loadtestDomain.noEngine')
+  return selectedEngineInfo.value.available && !canSubmit.value ? t('loadtestDomain.checkLoad') : ''
+})
 const buildDefaultArgsTemplate = (parameterTypes: string[]): any[] => {
   return parameterTypes.map((typeName) => {
     const tName = (typeName || '').trim()
@@ -356,8 +398,20 @@ const removeAttachment = (idx: number) => {
   attachmentRows.value.splice(idx, 1)
 }
 
+let generation = 0
 const loadMetadata = async () => {
-  if (!props.serviceName) return
+  const id = ++generation
+  methodList.value = []
+  providerInstances.value = []
+  form.instanceName = undefined
+  currentMethodDetail.value = null
+  selectedMethodKey.value = undefined
+  attachmentRows.value = []
+  loadingMethods.value = loadingProviders.value = false
+  if (!props.serviceName || !meshStore.mesh) return
+  const draft = takeDraft(
+    JSON.stringify([meshStore.mesh, props.serviceName, props.group, props.version])
+  )
   loadingMethods.value = true
   loadingProviders.value = true
   try {
@@ -373,30 +427,45 @@ const loadMetadata = async () => {
         version: props.version
       })
     ])
+    if (id !== generation) return
     methodList.value = Array.isArray(methodsRes?.data) ? methodsRes.data : []
     providerInstances.value = Array.isArray(providersRes?.data) ? providersRes.data : []
 
-    if (methodList.value.length > 0) {
-      selectedMethodKey.value = methodOptions.value[0].value
-      await onMethodChange()
-    } else {
-      selectedMethodKey.value = undefined
-      currentMethodDetail.value = null
+    const idx = draft
+      ? methodList.value.findIndex(
+          (x) => x.methodName === draft.method && (x.signature || '') === (draft.signature || '')
+        )
+      : 0
+    if (draft && (idx < 0 || !providerInstances.value.some((x) => x.name === draft.instance))) {
+      message.warning(t('loadtestDomain.missing'))
+      return
     }
-    if (providerInstances.value.length > 0 && !form.instanceName) {
-      form.instanceName = providerInstances.value[0].name
+    form.instanceName = draft?.instance ?? providerInstances.value[0]?.name
+    selectedMethodKey.value = methodOptions.value[idx]?.value
+    const key = selectedMethodKey.value
+    await onMethodChange()
+    if (draft && id === generation && key === selectedMethodKey.value) {
+      form.payloadMode = 'fixed'
+      form.fixedArgsText = draft.args
+      if (validNumber(draft.timeout, 100, 60000)) form.timeoutMs = draft.timeout
+      else {
+        form.timeoutMs = 3000
+        message.warning(t('loadtestDomain.resetTimeout'))
+      }
+      attachmentRows.value = draft.attachments
     }
   } catch (err) {
     console.error('load service metadata failed', err)
   } finally {
-    loadingMethods.value = false
-    loadingProviders.value = false
+    if (id === generation) loadingMethods.value = loadingProviders.value = false
   }
 }
 
 const onMethodChange = async () => {
   preflightResult.value = null
   const m = selectedMethod.value
+  currentMethodDetail.value = null
+  form.fixedArgsText = form.datasetText = ''
   if (!m) {
     currentMethodDetail.value = null
     return
@@ -409,6 +478,7 @@ const onMethodChange = async () => {
       methodName: m.methodName,
       signature: m.signature
     })
+    if (m !== selectedMethod.value) return
     currentMethodDetail.value = res?.data || null
     const template = buildDefaultArgsTemplate(
       currentMethodDetail.value?.parameterTypes || m.parameterTypes || []
@@ -423,35 +493,61 @@ const onMethodChange = async () => {
   }
 }
 
-const parseFirstArgsRow = (): any[] => {
-  if (form.payloadMode === 'fixed') {
-    const parsed = JSON.parse(form.fixedArgsText || '[]')
-    if (!Array.isArray(parsed)) {
-      throw new Error('Arguments must be a JSON array')
-    }
-    return parsed
-  }
-  const firstLine = form.datasetText
-    .split('\n')
-    .map((line) => line.trim())
-    .find((line) => line.length > 0)
-  if (!firstLine) {
-    throw new Error('Dataset must contain at least one non-empty line')
-  }
-  const parsed = JSON.parse(firstLine)
-  if (!Array.isArray(parsed)) {
-    throw new Error('Each JSONL line must be a JSON array')
-  }
-  return parsed
+let revision = 0
+watch(
+  [form, attachmentRows, selectedMethodKey],
+  () => {
+    revision++
+    preflightResult.value = null
+  },
+  { deep: true, flush: 'sync' }
+)
+function parseFirstArgsRow(show = false) {
+  const jsonl = form.payloadMode === 'jsonl'
+  const count = (
+    currentMethodDetail.value?.parameterTypes ??
+    selectedMethod.value?.parameterTypes ??
+    []
+  ).length
+  const result = parsePayload(jsonl ? form.datasetText : form.fixedArgsText, jsonl, count)
+  if (!result.first) throw Error(t('loadtestDomain.invalid', { line: result.errorLine, count }))
+  if (show) message.success(t('loadtestDomain.valid', { rows: result.rows }))
+  return result.first
 }
-
+function validate() {
+  try {
+    parseFirstArgsRow(true)
+  } catch (e) {
+    message.error((e as Error).message)
+  }
+}
+function selectFile(file: File) {
+  void readFile(file)
+  return false
+}
+async function readFile(file: File) {
+  const id = ++revision
+  try {
+    const text = await file.text()
+    if (id === revision) {
+      form.datasetText = text
+      validate()
+    }
+  } catch {
+    message.error(t('loadtestDomain.badFile'))
+  }
+}
 const handlePreflight = async () => {
   const m = selectedMethod.value
   if (!m || !form.instanceName) return
+  if (!canPreflight.value) return
+  const id = revision
   preflightLoading.value = true
   preflightResult.value = null
   try {
     const args = parseFirstArgsRow()
+    if (!(await confirmAction(t('loadtestDomain.once'))) || id !== revision || !canPreflight.value)
+      return
     const res = await serviceGenericInvokeAPI({
       mesh: meshStore.mesh,
       instanceName: form.instanceName,
@@ -464,12 +560,14 @@ const handlePreflight = async () => {
       timeoutMs: form.timeoutMs,
       attachments: buildAttachmentsMap()
     })
+    if (id !== revision) return
     preflightResult.value = {
       ok: true,
       title: `${t('loadtestDomain.preflightSuccess')} (${res?.data?.elapsedMs ?? 0}ms)`,
       detail: JSON.stringify(res?.data?.rawResult ?? null)
     }
   } catch (err: any) {
+    if (id !== revision) return
     preflightResult.value = {
       ok: false,
       title: 'Preflight failed',
@@ -484,23 +582,30 @@ const handleCreate = async () => {
   const m = selectedMethod.value
   if (!m || !form.instanceName) return
 
-  let fixedArgs: any[] | undefined
-  if (form.payloadMode === 'fixed') {
-    try {
-      fixedArgs = parseFirstArgsRow()
-    } catch (err: any) {
-      message.error(err?.message || 'Invalid JSON arguments')
-      return
-    }
-  } else {
-    try {
-      parseFirstArgsRow()
-    } catch (err: any) {
-      message.error(err?.message || 'Invalid JSONL dataset')
-      return
-    }
+  if (!canSubmit.value || submitting.value) return
+  let fixedArgs
+  try {
+    fixedArgs = parseFirstArgsRow()
+  } catch (e) {
+    message.error((e as Error).message)
+    return
   }
-
+  const id = revision
+  if (
+    !(await confirmAction(
+      t('loadtestDomain.risk'),
+      [
+        props.serviceName,
+        m.methodName + '(' + m.parameterTypes.join(', ') + ')',
+        form.instanceName,
+        form.engine,
+        plan.value
+      ].join(' · ')
+    )) ||
+    id !== revision ||
+    !canSubmit.value
+  )
+    return
   submitting.value = true
   try {
     const res = await createLoadTestTaskAPI({
@@ -527,6 +632,8 @@ const handleCreate = async () => {
     if (res?.data) {
       emit('created', res.data)
     }
+  } catch {
+    message.error(t('loadtestDomain.failedAction'))
   } finally {
     submitting.value = false
   }
@@ -539,6 +646,12 @@ watch(
   },
   { immediate: true }
 )
+defineExpose({
+  reuse({ concurrency, durationSec, warmupSec, timeoutMs }: LoadTestTask['load']) {
+    Object.assign(form, { concurrency, durationSec, warmupSec, timeoutMs })
+    message.success(t('loadtestDomain.reused'))
+  }
+})
 </script>
 
 <style lang="less" scoped>

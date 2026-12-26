@@ -21,6 +21,16 @@ import { createI18n } from 'vue-i18n'
 import Antd from 'ant-design-vue'
 import en from '@/base/i18n/en'
 import LoadTestReportPanel from './LoadTestReportPanel.vue'
+import LoadTestConfigPanel from './LoadTestConfigPanel.vue'
+import LoadTestHistoryPanel from './LoadTestHistoryPanel.vue'
+const confirmAction = vi.hoisted(() => vi.fn())
+vi.mock('./confirmation', () => ({ useConfirmation: () => confirmAction }))
+vi.mock('@/stores/mesh', () => ({ useMeshStore: () => ({ mesh: 'default' }) }))
+vi.mock('@/api/service/service', () => ({
+  getServiceMethodsAPI: async () => ({ data: [{ methodName: 'test', parameterTypes: [] }] }),
+  getServiceMethodDetailAPI: async () => ({ data: { parameterTypes: [] } }),
+  getServiceProviderInstancesAPI: async () => ({ data: [{ name: 'provider' }] })
+}))
 import * as loadtestApi from '@/api/service/loadtest'
 
 vi.mock('@antv/g2', () => ({
@@ -130,6 +140,9 @@ describe('LoadTestReportPanel', () => {
 
     const stopBtn = wrapper.findAll('button').find((b) => b.text().includes('Stop Task'))
     expect(stopBtn).toBeDefined()
+    vi.mocked(confirmAction).mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+    await stopBtn!.trigger('click')
+    expect(stopSpy).not.toHaveBeenCalled()
     await stopBtn!.trigger('click')
     await flushPromises()
     expect(stopSpy).toHaveBeenCalledWith('t-1')
@@ -210,5 +223,38 @@ describe('LoadTestReportPanel', () => {
     expect(stopBtn).toBeUndefined()
 
     wrapper.unmount()
+  })
+  const common = { serviceName: 'test', group: '', version: '', enginesMeta: null }
+  const global = { plugins: [Antd, i18n] }
+  it('reports terminal tasks without samples', async () => {
+    vi.spyOn(loadtestApi, 'getLoadTestTaskReportAPI').mockResolvedValue({
+      data: { task: { ...baseTask, status: 'stopped' }, hasMeasurement: false }
+    } as any)
+    const w = mount(LoadTestReportPanel, { props: { taskId: 't-1' }, global })
+    await flushPromises()
+    expect(w.text()).toContain('Task ended without measurement samples')
+    w.unmount()
+  })
+  it('explains missing engines', async () => {
+    const w = mount(LoadTestConfigPanel, { props: common, global })
+    await flushPromises()
+    expect(w.text()).toContain('Engine information unavailable')
+    w.unmount()
+  })
+  it('asks before cancelling a queued task in history', async () => {
+    vi.spyOn(loadtestApi, 'listLoadTestTasksAPI').mockResolvedValue({
+      data: { items: [{ ...baseTask, status: 'queued' }], total: 1 }
+    } as any)
+    const stop = vi.spyOn(loadtestApi, 'stopLoadTestTaskAPI')
+    confirmAction.mockResolvedValueOnce(false)
+    const w = mount(LoadTestHistoryPanel, { props: { ...common, refreshToken: 0 }, global })
+    await flushPromises()
+    await w
+      .findAll('button')
+      .find((b) => b.text().includes('Cancel'))!
+      .trigger('click')
+    expect(confirmAction).toHaveBeenCalledWith('Cancel this queued task?')
+    expect(stop).not.toHaveBeenCalled()
+    w.unmount()
   })
 })
