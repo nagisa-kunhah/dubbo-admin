@@ -1,0 +1,67 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Dubbo Admin · 服务压测</title>
+<style>
+[hidden]{display:none!important}*{box-sizing:border-box}body{margin:0;background:#f5f5f5;color:#262626;font:14px/1.6 Arial,"Microsoft YaHei",sans-serif;padding-left:clamp(190px,18.6vw,268px)}aside{background:white;position:fixed;inset:0 auto 0 0;width:clamp(190px,18.6vw,268px);line-height:44px}aside div{padding:0 24px}strong,header{background:#16b494;color:white}strong{display:block;border-radius:7px;font-size:21px;margin:10px 14px;text-align:center}header{padding:16px 24px;display:flex;align-items:center;justify-content:space-between}main{padding:12px 32px}section,nav{background:white;border-radius:10px;padding:20px 24px;margin:20px 0}nav{background:#fafafa;padding-bottom:0}button,select,input,textarea{border:1px solid #d9d9d9;background:white;font:inherit;padding:5px 12px;color:inherit;border-radius:6px}button,summary,select{cursor:pointer}button:hover,button.on{border-color:#13b69a;color:#0b9d83}button.primary{background:#13b69a;color:white;border-color:#13b69a}.tabs{display:flex;gap:28px;border-bottom:1px solid #eee;overflow:auto}.tabs button,.link{white-space:nowrap;border:0;padding:12px 0;border-radius:0;background:none}.tabs button.on{box-shadow:inset 0 -3px #14c9aa}.link{color:#099d86}button:disabled{cursor:default;color:#555}.row,.cards,.charts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:22px 16px;margin:16px 0}.cards{grid-template-columns:repeat(4,1fr);gap:12px}.charts{grid-template-columns:repeat(3,minmax(0,1fr))}input,textarea,select{display:block;width:100%;margin-top:6px}textarea{font-family:monospace;margin:18px 0}small,summary{color:#777}small{font-size:12px}article,details{border:1px solid #eee;border-radius:8px;margin:12px 0;overflow-wrap:anywhere}summary,details{background:#fafafa}summary,h4{padding:14px 18px;margin:0}details div{padding:16px;background:white}h4{border-bottom:1px solid #eee}.info{background:#e6f4ff;border:1px solid #91caff;border-radius:7px;padding:8px 12px}.cards article{padding:14px;color:#777;margin:0}.charts article{margin:0}.cards b{display:block;color:#262626;font-size:23px;font-weight:400}h3{margin:0 0 8px}mark{background:#f6ffed;color:#389e0d;padding:3px 6px;border:1px solid #b7eb8f;border-radius:5px}table{width:100%;border-collapse:collapse;text-align:left}th{background:#fafafa}td,th{padding:14px 9px;border-bottom:1px solid #eee}footer{text-align:center;padding:20px}.right{float:right}output{color:#a44;display:block;margin:8px 0}svg{width:100%}dialog{max-width:min(90vw,480px);border:none;border-radius:10px;padding:24px}dialog::backdrop{background:#0006}
+@media(max-width:1050px){aside{display:none}body{padding:0}main{padding:10px}.charts{grid-template-columns:1fr}.cards{grid-template-columns:1fr 1fr}.right{float:none}}@media(max-width:620px){.row{grid-template-columns:1fr}section,nav{padding:12px}.cards b{font-size:17px}.cards article{padding:8px}header{font-size:12px}}
+@media print{aside,header,nav,.tabs,button,footer{display:none}body,main,section{padding:0}article{break-inside:avoid}}
+</style>
+<aside><strong>◩ Dubbo Admin</strong><div>◈　集群概览</div><div style="color:#14b69a">❖　资源详情　　　 ⌃</div><div>　 应用<br>　 实例</div><div style="background:#e1f3ec;color:#13987e">　 服务</div><div>▦　流量管控</div></aside>
+<header>☰　 Dubbo Admin <span>注册中心　localhost-zookeeper</span><span>离线演示　 admin</span></header>
+<main><small>资源详情　/　服务　/　压测　/　demo.EchoService</small>
+<nav>←　 服务名: demo.EchoService<div class=tabs><button disabled>▤ 分布</button><button id=debug onclick="page(3)">◷ 调试</button><button id=load onclick="page(0)">◴ 压测</button><button disabled>♧ 拓扑</button><button disabled>▥ 监控</button><button disabled>链路追踪</button><button disabled>场景配置</button><button disabled>事件</button></div></nav>
+<section><div id=sub><div class=tabs><button onclick="page(0)">配置压测</button><button onclick="page(1)">历史任务</button><button onclick="page(2)">报告详情</button></div></div>
+<div class=info id=notice>ⓘ　当前处于 memory 存储模式，重启 Admin 后历史任务与报告不会持久化保存。</div>
+<div id=cfg oninput="sync()">
+<div class=row id=engine><label>任务名称<input id=titleInput placeholder="请输入压测任务名称"></label><label>压测引擎<select><option>k6</option></select><small>k6-dubbo v1.0.0 (go1.26.2, linux/amd64)</small></label></div>
+<div class=row><label>* 目标方法<select><option>Echo(java.lang.String)</option></select></label><label>* 目标实例<select id=ip><option value=20100>loadtest-demo192.0.2.1:20100 (loadtest-demo / 192.0.2.1)</option><option value=20101>loadtest-demo192.0.2.1:20101 (loadtest-demo / 192.0.2.1)</option></select></label></div>
+<div class=row id=limits><div class=row><label>* 并发数 (VUs)<input type=number min=1 max=500 id=vu value=5 required></label><label>* 持续时间 (秒)<input type=number min=1 max=3600 id=dur value=30 required></label></div></div>
+<div id=modes>参数模式<br><button id=fixed onclick="mode(false)">固定参数 (JSON 数组)</button><button id=dataset onclick="mode(true)">参数数据集 (JSONL，每行一组参数数组)</button></div>
+<div id=upload hidden><input type=file accept=".jsonl" onchange="this.files[0]?.text().then(v=>{args.value=v;sync();validate()})"></div>
+<textarea id=args rows=5>["Dubbo"]</textarea>
+<details id=advanced><summary>高级设置</summary><div class=row><label>预热时间 (秒)<input id=warm value=5 type=number min=0 max=300 required></label><label>请求超时 (ms)<input id=timeout value=3000 type=number min=100 max=60000 required></label></div><div id=attachments>隐式参数 <button onclick="add()">+ Attachment</button></div></details>
+<div id=plan class=info></div><output id=msg></output>
+<button onclick="validate()">校验参数</button> <button onclick="trial()">单次预检调用</button> <button class=primary id=startBtn onclick="start()">创建并启动压测</button> <button id=bring onclick="page(0)">带入压测</button>
+</div>
+<div id=historyBox hidden><p><select style="display:inline;width:160px" id=filter onchange="list()"><option>全部状态</option><option>排队中</option><option>运行中</option><option>已完成</option><option>已停止</option></select> <button onclick="list()">刷新</button></p><div style="overflow:auto"><table><thead><tr><th>任务名称</th><th>目标</th><th>状态</th><th>负载配置</th><th>吞吐量</th><th>创建时间</th><th>操作</th></tr></thead><tbody id=rows></tbody></table></div></div>
+<div id=report></div>
+</section><footer>Dubbo Admin · Local smoke 为脱敏实测记录，新建任务和预检均为离线模拟，刷新后重置。</footer></main>
+<dialog id=pop><h3 id=question></h3><p id=detail></p><button onclick="pop.close()">取消</button> <button class=primary id=yes>确定</button></dialog>
+<script>
+const esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')
+let tab=0,selected=0,jsonl=false,cache=['["Dubbo"]','["Dubbo"]\n["Admin"]']
+const jobs=[{name:'Local smoke',port:20101,load:[1,2,0,3000],time:'2026-12-22 22:43:54',end:'已完成',elapsed:2,count:7825,rps:3598.58,lat:[.20,.19,.25,.41],points:[[3175,.2,.26,.4,0],[3963,.2,.25,.41,0],[687,.2,.25,.39,0]],payload:'fixed · 1 row(s), 0 attachment(s)'}]
+const fields=[vu,dur,warm,timeout], values=()=>fields.map(x=>+x.value)
+function mode(v){cache[+jsonl]=args.value;jsonl=v;args.value=cache[+v];fixed.className=v?'':'on';dataset.className=v?'on':'';upload.hidden=!v;sync()}
+function sync(){msg.textContent='';plan.textContent=vu.value+' 并发 · 预热 '+warm.value+' 秒（不计入报告）· 测量 '+dur.value+' 秒 · 超时 '+timeout.value+' ms'}
+function add(){attachments.insertAdjacentHTML('beforeend','<div class=row><input placeholder=Key><input placeholder=Value><button onclick="this.parentNode.remove()">删除</button></div>')}
+function validate(){let n=0,i=0;try{for(const line of (jsonl?args.value.split('\n'):[args.value])){i++;if(jsonl&&!line.trim())continue;const a=JSON.parse(line);if(!Array.isArray(a)||a.length!==1)throw Error();n++}if(!n)throw Error();msg.textContent='结构校验通过，共 '+n+' 组';return n}catch{msg.textContent='第 '+i+' 行应为含 1 个参数的 JSON 数组'}}
+function ask(q,t,fn){question.textContent=q;detail.textContent=t;yes.onclick=()=>{pop.close();fn()};pop.showModal()}
+function trial(){if(validate())ask('将使用首组参数调用一次，确认继续？','离线模拟 · Echo · '+ip.value,()=>msg.textContent='模拟结果　hello '+JSON.parse(jsonl?args.value.trim().split('\n')[0]:args.value)[0]+' from '+ip.value)}
+function start(){for(let f of fields)if(!f.checkValidity()){advanced.open=true;f.reportValidity();return}
+let n=validate();if(!n)return
+ask('将直连实例重复调用该方法，确认提交？','模拟 · demo.EchoService.Echo · '+ip.value+' · k6 · '+plan.textContent,()=>{
+selected=jobs.push({name:titleInput.value.trim()||'demo.EchoService.Echo',time:new Date().toLocaleString(),port:ip.value,load:values(),elapsed:0,updated:new Date().toLocaleTimeString(),points:[],payload:(jsonl?'jsonl':'fixed')+' · '+n+' row(s), '+attachments.querySelectorAll('[placeholder=Key]').length+' attachment(s)'})-1;page(2)})}
+const active=()=>jobs.find(j=>!j.end),status=j=>j.end||(j===active()?'运行中':'排队中'),target=j=>'loadtest-demo192.0.2.1:'+j.port
+function page(n){tab=n;debug.className=n===3?'on':'';load.className=n===3?'':'on';sub.hidden=n===3;[...sub.querySelectorAll('button')].forEach((b,i)=>b.className=i===n?'on':'');cfg.hidden=n===1||n===2;notice.hidden=n>1;historyBox.hidden=n!==1;bring.hidden=n!==3;for(let e of [engine,limits,modes,plan,startBtn])e.hidden=n===3
+if(n===3)mode(false);report.innerHTML='';if(n===1)list();if(n===2)show()}
+function stop(i){let j=jobs[i],s=status(j);ask(s==='排队中'?'确认取消排队中的任务？':'确认终止此任务？已采集的数据将保留。',j.name,()=>{if(status(j)===s)j.end='已停止';page(tab)})}
+function list(){rows.innerHTML=jobs.map((j,i)=>filter.selectedIndex&&filter.value!==status(j)?'':'<tr><td><button class=link onclick="selected='+i+';page(2)">'+esc(j.name)+'</button><br>Echo</td><td>'+target(j)+'<br>k6</td><td>'+status(j)+'</td><td>'+j.load[0]+' VUs / '+j.load[1]+'s</td><td>'+(j.count?j.rps.toFixed(1)+' RPC/s<br>Err 0.00% · P95 '+j.lat[2].toFixed(1)+'ms':'—')+'</td><td>'+j.time+'</td><td><button class=link onclick="selected='+i+';page(2)">查看报告</button> '+stopBtn(j,i)+'</td></tr>').reverse().join('')}
+function stopBtn(j,i){return j.end?'':'<button onclick="stop('+i+')">'+(status(j)==='排队中'?'取消排队':'停止任务')+'</button>'}
+function reuse(){fields.forEach((f,i)=>f.value=jobs[selected].load[i]);page(0);sync();msg.textContent='已复用并发、时长、预热和超时，调用目标保持不变'}
+function chart(j,k){let data=j.points,cols=[[0],[1,2,3],[4]][k],colors=['#5b8ff9','#5ad8d1','#ff9845'],max=Math.max(...data.flatMap(r=>cols.map(c=>r[c])))||1
+let svg='<svg viewBox="0 0 340 216" font-size="11" fill="#777">'
+for(let i=0;i<5;i++)svg+='<path stroke="#eee" stroke-dasharray="3 3" d="M48 '+(38+i*34)+'H325"/><text x="42" y="'+(42+i*34)+'" text-anchor="end">'+ +(max*(4-i)/4).toFixed(2)+'</text>'
+cols.forEach((c,i)=>{let xy=data.map((r,x)=>[52+265*x/Math.max(1,data.length-1),174-136*r[c]/max])
+svg+='<polyline fill="none" stroke="'+colors[i]+'" stroke-width="1.6" points="'+xy.join(' ')+'"/><circle cx="'+xy.at(-1)[0]+'" cy="'+xy.at(-1)[1]+'" r="2" fill="'+colors[i]+'"/>'
+if(k===1)svg+='<text x="'+(60+72*i)+'" y="19" fill="'+colors[i]+'">━ '+['Avg','P95','P99'][i]+'</text>'})
+for(let x of new Set([0,Math.floor(data.length/2),data.length-1]))svg+='<text text-anchor="middle" x="'+(52+265*x/Math.max(1,data.length-1))+'" y="194">'+(j===jobs[0]?'22:43:'+(54+x):x+'s')+'</text>'
+svg+='<text x="168" y="213">time</text>'
+return '<article><h4>'+['吞吐量趋势 (RPC/s)','延迟趋势 (ms)','错误率趋势 (%)'][k]+'</h4>'+svg+'</svg></article>'}
+function show(){let opened=report.querySelector('details[open]');let j=jobs[selected],l=j.load
+report.innerHTML='<div class=right>'+stopBtn(j,selected)+' <button onclick="reuse()">复用负载设置</button> <button onclick="print()">打印报告</button></div><h3>'+esc(j.name)+(selected?' · 模拟':'')+'</h3><mark>'+status(j)+(j.end?'':j===active()?j.elapsed<l[2]?' · 预热':' · 正式测量':'')+'</mark>　压测引擎: k6　目标: '+target(j)+'　已运行 / 计划: '+j.elapsed+'s / '+l[1]+'s　最后更新: '+(j.updated||'22:43:56')+
+(j.count?'<div class=cards>'+['总请求数','吞吐量','错误率','超时数','平均耗时','P50','P95','P99'].map((s,i)=>'<article>'+s+'<b>'+[j.count.toLocaleString('en-US'),j.rps.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})+' RPC/s','0.00%','0',...j.lat.map(v=>v.toFixed(2)+' ms')][i]+'</b></article>').join('')+'</div><div class=charts>'+[0,1,2].map(k=>chart(j,k)).join('')+'</div><article><h4>错误分类</h4><center style="padding:22px">本次测量无错误请求</center></article>':'<p class=info>'+(j.end?'任务已结束，未产生正式测量样本':'等待进入正式测量阶段')+'</p>')+
+'<details><summary>测试配置快照</summary><div>demo.EchoService · Echo (java.lang.String → java.lang.String)<br>'+target(j)+' · dubbo / hessian2<br>'+l[0]+' VUs · '+l[1]+'s (warmup '+l[2]+'s · timeout '+l[3]+'ms)<br>'+j.payload+'</div></details>';if(opened)report.querySelector('details').open=true}
+setInterval(()=>{let j=active();if(!j||pop.open)return
+j.updated=new Date().toLocaleTimeString();let [v,d,w]=j.load,t=++j.elapsed-w;if(t>0){let r=Math.round(v*(2800+300*Math.sin(t)));j.count=(j.count||0)+r;j.rps=j.count/t;j.lat=[.3,.25,.5,.76];j.points.push([r,.3,.5,.76,0]);if(t>=d)j.end='已完成'}
+if(tab===2&&jobs[selected]===j)show();if(tab===1)list()},1000)
+mode(false);page(0)
+</script></html>
