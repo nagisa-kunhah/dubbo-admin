@@ -91,6 +91,26 @@ const words: I18nType = {
     createNewRoutingRule: 'Create New Conditional Routing Rule',
     warnDeleteRouteRule: 'Are you sure to delete this conditional routing rule?'
   },
+  routerRuleDomain: {
+    create: 'Create {rule}',
+    saveChanges: 'Save changes',
+    deleteConfirm: 'Delete {ruleName}? This removes the rule from the configuration center.',
+    affinityHint:
+      'Affinity rules support application or service scope. For service scope, enter an interface name (completed as interface::) or the full interface:version:group key. For Dubbo-Go v3.3.2 services with version 0.0.0, leave the version segment empty, for example OrderService::blue.',
+    scriptHint: 'Script rules support application scope and the registered javascript type only.',
+    yamlMustBeObject: 'The YAML document must be an object.',
+    keyRequired: 'A rule key is required.',
+    loadFailed: 'Could not load the rule. Please retry.',
+    saveFailed: 'Could not save the rule. Please retry.',
+    deleteFailed: 'Could not delete the rule. Please retry.',
+    createSuccess: '{rule} created',
+    updateSuccess: '{rule} updated',
+    deleteSuccess: '{rule} deleted',
+    unsavedChangesTitle: 'Discard unsaved changes?',
+    unsavedChangesBody: 'Your YAML changes have not been saved.',
+    keepEditing: 'Keep editing',
+    discardChanges: 'Discard changes'
+  },
   addRoutingRuleDomain: {
     YAMLView: 'YAML view',
     formView: 'Form view'
@@ -167,6 +187,7 @@ const words: I18nType = {
     timeout_ms: 'Timeout(ms)',
     monitor: 'Monitor',
     linkTracking: 'LinkTracking',
+    log: 'Log',
     configuration: 'Configuration',
     event: 'Event',
     instanceName: 'InstanceName',
@@ -262,6 +283,10 @@ const words: I18nType = {
   trafficManagement: 'Traffic Management',
   routingRule: 'Condition Rule',
   tagRule: 'Tag Rule',
+  affinityRule: 'Affinity Rule',
+  affinityRuleEditor: 'Edit Affinity Rule',
+  scriptRule: 'Script Rule',
+  scriptRuleEditor: 'Edit Script Rule',
   meshRule: 'Mesh Rule',
   dynamicConfig: 'Dynamic Config',
   accessControl: 'Black White List',
@@ -377,6 +402,23 @@ const words: I18nType = {
     metrics: 'Metrics will release later',
     serviceTest: 'Service Test will release later',
     serviceMock: 'Service Mock will release later'
+  },
+  grafana: {
+    dashboardNotConfigured: 'Grafana dashboard is not configured',
+    dashboardUnavailable: 'Grafana dashboard is unavailable. Please try again later'
+  },
+  traceLog: {
+    traceId: 'Trace ID',
+    traceIdPlaceholder: 'Enter a 16 or 32 character trace ID',
+    search: 'Search logs',
+    traceIdRequired: 'Trace ID is required',
+    invalidTraceId: 'Trace ID must be 16 or 32 hexadecimal characters',
+    traceNotFound: 'Trace does not exist or has no valid start time',
+    jaegerNotConfigured: 'Jaeger query is not configured',
+    jaegerUnavailable: 'Jaeger query is unavailable. Please try again later',
+    lookupFailed: 'Unable to retrieve the Trace time range',
+    dashboardNotConfigured: 'Trace log dashboard is not configured',
+    dashboardUnavailable: 'Log dashboard is unavailable. Please try again later'
   },
   by: 'by ',
   $vuetify: {
@@ -531,6 +573,7 @@ const words: I18nType = {
     service: 'Service',
     monitor: 'Monitor',
     tracing: 'Tracing',
+    log: 'Log',
     config: 'Config',
     event: 'Event',
     appName: 'Application Name',

@@ -97,6 +97,26 @@ const words: I18nType = {
     createNewRoutingRule: '新增条件路由规则',
     warnDeleteRouteRule: '确认删除该条件路由规则？'
   },
+  routerRuleDomain: {
+    create: '新建{rule}',
+    saveChanges: '保存修改',
+    deleteConfirm: '确认删除 {ruleName} 吗？该规则将从配置中心移除。',
+    affinityHint:
+      '亲和路由支持应用或服务粒度；服务粒度可填接口名（默认补齐为 interface::）或完整的 interface:version:group。Dubbo-Go v3.3.2 的服务版本为 0.0.0 时，请留空版本段，例如 OrderService::blue。',
+    scriptHint: '脚本路由仅支持应用粒度和已注册的 javascript 脚本类型。',
+    yamlMustBeObject: 'YAML 文档必须是对象。',
+    keyRequired: '必须填写规则 key。',
+    loadFailed: '无法加载规则，请重试。',
+    saveFailed: '无法保存规则，请重试。',
+    deleteFailed: '无法删除规则，请重试。',
+    createSuccess: '{rule}已创建',
+    updateSuccess: '{rule}已更新',
+    deleteSuccess: '{rule}已删除',
+    unsavedChangesTitle: '放弃未保存的修改？',
+    unsavedChangesBody: 'YAML 修改尚未保存。',
+    keepEditing: '继续编辑',
+    discardChanges: '放弃修改'
+  },
   updateRoutingRuleDomain: {
     YAMLView: 'YAML视图',
     formView: '表单视图'
@@ -181,6 +201,7 @@ const words: I18nType = {
     loadBalance: '负载均衡',
     monitor: '监控',
     linkTracking: '链路追踪',
+    log: '日志',
     configuration: '场景配置',
     event: '事件',
     healthExamination_k8s: '健康检查(k8s)',
@@ -211,6 +232,23 @@ const words: I18nType = {
     creationTime_k8s: '创建时间(k8s)',
     startTime_k8s: '启动时间(k8s)',
     readyTime_k8s: '就绪时间(k8s)'
+  },
+  grafana: {
+    dashboardNotConfigured: '未配置 Grafana 仪表板',
+    dashboardUnavailable: 'Grafana 仪表板暂不可用，请稍后重试'
+  },
+  traceLog: {
+    traceId: 'Trace ID',
+    traceIdPlaceholder: '输入 16 或 32 位 Trace ID',
+    search: '查询日志',
+    traceIdRequired: '请输入 Trace ID',
+    invalidTraceId: 'Trace ID 必须为 16 或 32 位十六进制字符',
+    traceNotFound: 'Trace 不存在或没有有效的开始时间',
+    jaegerNotConfigured: '未配置 Jaeger 查询地址',
+    jaegerUnavailable: 'Jaeger 查询暂不可用，请稍后重试',
+    lookupFailed: '无法获取 Trace 时间范围',
+    dashboardNotConfigured: '未配置 Trace 日志面板',
+    dashboardUnavailable: '日志面板暂不可用，请稍后重试'
   },
   serviceDomain: {
     name: '服务名',
@@ -243,6 +281,10 @@ const words: I18nType = {
   serviceRelation: '服务关系',
   routingRule: '条件路由',
   tagRule: '标签路由',
+  affinityRule: '亲和路由',
+  affinityRuleEditor: '编辑亲和路由',
+  scriptRule: '脚本路由',
+  scriptRuleEditor: '编辑脚本路由',
   meshRule: 'Mesh路由',
   dynamicConfig: '动态配置',
   accessControl: '黑白名单',
@@ -506,6 +548,7 @@ const words: I18nType = {
     service: '服务',
     monitor: '监控',
     tracing: '链路追踪',
+    log: '日志',
     config: '配置',
     event: '事件',
     appName: '应用名',

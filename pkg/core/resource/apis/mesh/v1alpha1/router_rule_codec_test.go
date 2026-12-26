@@ -43,6 +43,30 @@ func TestAffinityRuleCodecUsesPublicAffinityAwareField(t *testing.T) {
 	require.Equal(t, res.Spec, decoded.(*AffinityRouteResource).Spec)
 }
 
+func TestServiceAffinityRuleRequiresColonSeparatedKeyAndName(t *testing.T) {
+	const service = "org.apache.dubbo.samples.CommentService"
+	res := NewAffinityRouteResourceWithAttributes(service+"::.affinity-router", "mesh")
+	res.Spec = &meshproto.AffinityRoute{
+		ConfigVersion: "v3.1", Scope: "service", Key: service + "::",
+		Affinity: &meshproto.AffinityAware{Key: "region", Ratio: 1},
+	}
+	require.NoError(t, ValidateRule(res))
+	raw, err := EncodeRule(res)
+	require.NoError(t, err)
+	decoded, err := DecodeRule(AffinityRouteKind, "mesh", res.Name, string(raw))
+	require.NoError(t, err)
+	require.Equal(t, res.Spec.Key, decoded.(*AffinityRouteResource).Spec.Key)
+
+	res.Name = service + ".affinity-router"
+	require.Error(t, ValidateRule(res))
+	res.Name = service + "::.affinity-router"
+	res.Spec.Key = service
+	require.ErrorContains(t, ValidateRule(res), "interface:version:group")
+	res.Spec.Key = service + ":1.0:group-a"
+	res.Name = res.Spec.Key + ".affinity-router"
+	require.NoError(t, ValidateRule(res))
+}
+
 func TestScriptRuleCodecAndValidation(t *testing.T) {
 	res := NewScriptRouteResourceWithAttributes("provider.script-router", "mesh")
 	res.Spec = &meshproto.ScriptRoute{
@@ -63,7 +87,7 @@ func TestScriptRuleCodecAndValidation(t *testing.T) {
 	require.Error(t, ValidateRule(res))
 }
 
-func TestRouterRuleCodecPreservesOmittedBooleans(t *testing.T) {
+func TestRouterRuleCodecKeepsOmittedAffinityDisabledAndNormalizesScript(t *testing.T) {
 	affinityYAML := "configVersion: v3.1\n" +
 		"scope: application\n" +
 		"key: demo\n" +
@@ -72,14 +96,15 @@ func TestRouterRuleCodecPreservesOmittedBooleans(t *testing.T) {
 		"  ratio: 50\n"
 	affinity, err := DecodeRule(AffinityRouteKind, "mesh", "demo.affinity-router", affinityYAML)
 	require.NoError(t, err)
+	require.False(t, affinity.(*AffinityRouteResource).Spec.Enabled)
 	affinityRaw, err := EncodeRule(affinity)
 	require.NoError(t, err)
 	require.NotContains(t, string(affinityRaw), "runtime:")
-	require.NotContains(t, string(affinityRaw), "enabled:")
+	require.Contains(t, string(affinityRaw), "enabled: false")
 	copyRaw, err := EncodeRule(affinity.(*AffinityRouteResource).DeepCopyObject().(*AffinityRouteResource))
 	require.NoError(t, err)
 	require.NotContains(t, string(copyRaw), "runtime:")
-	require.NotContains(t, string(copyRaw), "enabled:")
+	require.Contains(t, string(copyRaw), "enabled: false")
 
 	scriptYAML := "configVersion: v3.0\n" +
 		"scope: application\n" +
@@ -90,7 +115,7 @@ func TestRouterRuleCodecPreservesOmittedBooleans(t *testing.T) {
 	require.NoError(t, err)
 	scriptRaw, err := EncodeRule(script)
 	require.NoError(t, err)
-	require.NotContains(t, string(scriptRaw), "enabled:")
+	require.Contains(t, string(scriptRaw), "enabled: true")
 }
 
 func TestRouterRuleCodecPreservesExplicitFalseBooleans(t *testing.T) {
