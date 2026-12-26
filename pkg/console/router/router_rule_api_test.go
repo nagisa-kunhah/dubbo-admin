@@ -40,6 +40,7 @@ import (
 	consolectx "github.com/apache/dubbo-admin/pkg/console/context"
 	"github.com/apache/dubbo-admin/pkg/console/counter"
 	"github.com/apache/dubbo-admin/pkg/core/governor"
+	"github.com/apache/dubbo-admin/pkg/core/loadtest"
 	"github.com/apache/dubbo-admin/pkg/core/lock"
 	"github.com/apache/dubbo-admin/pkg/core/manager"
 	meshresource "github.com/apache/dubbo-admin/pkg/core/resource/apis/mesh/v1alpha1"
@@ -56,6 +57,7 @@ type routerRuleAPITestContext struct {
 }
 
 func (c *routerRuleAPITestContext) ResourceManager() manager.ResourceManager { return c.rm }
+func (*routerRuleAPITestContext) LoadTestManager() *loadtest.Manager         { return nil }
 func (*routerRuleAPITestContext) CounterManager() counter.CounterManager     { return nil }
 func (c *routerRuleAPITestContext) Config() appcfg.AdminConfig               { return c.config }
 func (*routerRuleAPITestContext) AppContext() context.Context                { return context.Background() }
