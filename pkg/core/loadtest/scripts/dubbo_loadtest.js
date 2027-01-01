@@ -35,7 +35,7 @@ if (config.warmupSec > 0) {
     vus: config.concurrency,
     duration: `${config.warmupSec}s`,
     startTime: '0s',
-    gracefulStop: '2s',
+    gracefulStop: '0s',
     tags: { phase: 'warmup' },
   };
   scenarios.measurement = {

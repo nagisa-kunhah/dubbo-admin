@@ -21,6 +21,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -478,5 +479,13 @@ func TestManagerRetriesAtomicFinalization(t *testing.T) {
 	}
 	if saved.Status != StatusCompleted || report.Task.Status != saved.Status || report.ReportID != saved.ReportID {
 		t.Fatalf("inconsistent final task and report: %+v / %+v", saved, report)
+	}
+}
+
+func TestWarmupEndsAtMeasurementStart(t *testing.T) {
+	_, warmup, ok := strings.Cut(k6DubboScript, "scenarios.warmup =")
+	warmup, measurement, found := strings.Cut(warmup, "scenarios.measurement =")
+	if !ok || !found || !strings.Contains(warmup, "gracefulStop: '0s'") || !strings.Contains(measurement, "startTime: `${config.warmupSec}s`") {
+		t.Fatal("warmup must release VUs at the measurement boundary")
 	}
 }
