@@ -516,3 +516,21 @@ func TestRequestLimits(t *testing.T) {
 		}
 	}
 }
+
+func TestStderrTail(t *testing.T) {
+	var b stderrTail
+	var all string
+	for _, chunk := range []string{"first", strings.Repeat("a", 998), strings.Repeat("b", 40000), "last"} {
+		n, err := b.Write([]byte(chunk))
+		if err != nil || n != len(chunk) {
+			t.Fatal(n, err)
+		}
+		all += chunk
+		if len(all) > 1000 {
+			all = all[len(all)-1000:]
+		}
+		if string(b.data[:b.used]) != all {
+			t.Fatal("incorrect stderr tail")
+		}
+	}
+}

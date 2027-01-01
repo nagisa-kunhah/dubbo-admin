@@ -30,7 +30,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"syscall"
+
 	"time"
 
 	loadtestcfg "github.com/apache/dubbo-admin/pkg/config/loadtest"
@@ -255,9 +255,9 @@ func (e *K6Engine) Run(ctx context.Context, task *Task, prepared *PreparedRun, s
 		"LOADTEST_DATASET_FILE="+data.datasetFile,
 	)
 	// Place k6 in its own process group for reliable signal delivery and cleanup.
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	configureK6(cmd)
 
-	var stderrBuf bytes.Buffer
+	var stderrBuf stderrTail
 	cmd.Stderr = &stderrBuf
 
 	if err := cmd.Start(); err != nil {
@@ -286,13 +286,13 @@ func (e *K6Engine) Run(ctx context.Context, task *Task, prepared *PreparedRun, s
 			grace = 10 * time.Second
 		}
 		if cmd.Process != nil {
-			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGINT)
+			stopK6(cmd, false)
 		}
 		select {
 		case waitErr = <-waitCh:
 		case <-time.After(grace):
 			if cmd.Process != nil {
-				_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+				stopK6(cmd, true)
 			}
 			waitErr = <-waitCh
 		}
@@ -306,11 +306,8 @@ func (e *K6Engine) Run(ctx context.Context, task *Task, prepared *PreparedRun, s
 		return nil
 	}
 	if waitErr != nil {
-		errOut := strings.TrimSpace(stderrBuf.String())
+		errOut := strings.TrimSpace(string(stderrBuf.data[:stderrBuf.used]))
 		if errOut != "" {
-			if len(errOut) > 1000 {
-				errOut = errOut[len(errOut)-1000:]
-			}
 			return fmt.Errorf("k6 exited with error (%v): %s", waitErr, errOut)
 		}
 		return fmt.Errorf("k6 exited with error: %w", waitErr)
@@ -457,4 +454,23 @@ func parseK6MetricLine(line []byte) (Sample, bool) {
 		ErrorCode:   strings.TrimSpace(parsed.Data.Tags["error_code"]),
 		ErrorMsg:    strings.TrimSpace(parsed.Data.Tags["error_msg"]),
 	}, true
+}
+
+// stderrTail retains only the last diagnostic bytes while draining the entire pipe.
+type stderrTail struct {
+	data [1000]byte
+	used int
+}
+
+func (b *stderrTail) Write(p []byte) (int, error) {
+	n := len(p)
+	if n >= len(b.data) {
+		b.used = copy(b.data[:], p[n-len(b.data):])
+		return n, nil
+	}
+	if overflow := b.used + n - len(b.data); overflow > 0 {
+		b.used = copy(b.data[:], b.data[overflow:b.used])
+	}
+	b.used += copy(b.data[b.used:], p)
+	return n, nil
 }
