@@ -358,6 +358,70 @@ func TestManagerFailureAndRecovery(t *testing.T) {
 	}
 }
 
+func TestManagerShutdownRejectsCreateAndSkipsQueuedStart(t *testing.T) {
+	store := NewMemoryStore()
+	reg := NewEngineRegistry()
+	runCalls := 0
+	_ = reg.Register(&fakeEngine{
+		name:      EngineNameK6,
+		available: true,
+		runFn: func(ctx context.Context, task *Task, _ *PreparedRun, sink SampleSink) error {
+			runCalls++
+			return nil
+		},
+	})
+	resolver := &fakeResolver{
+		snapshot: &TargetSnapshot{
+			Protocol:      "dubbo",
+			Serialization: "hessian2",
+			URL:           "dubbo://127.0.0.1:20000",
+		},
+	}
+
+	mgr := NewManager(loadtestcfg.Default(), store, reg, resolver)
+	spec := TaskSpec{
+		Name:    "queued-before-shutdown",
+		Engine:  EngineNameK6,
+		Target:  TargetSpec{Mesh: "default", ServiceName: "svc", MethodName: "m", Signature: "->void", InstanceName: "ins"},
+		Load:    LoadConfig{Concurrency: 1, DurationSec: 2, TimeoutMs: 1000},
+		Payload: PayloadConfig{Mode: PayloadModeFixed},
+	}
+
+	// Enqueue one task before RunLoop starts, then start RunLoop with an already-closed stop channel.
+	queued, err := mgr.CreateTask(context.Background(), spec, "admin")
+	if err != nil {
+		t.Fatalf("create task before shutdown: %v", err)
+	}
+
+	stopCh := make(chan struct{})
+	close(stopCh)
+	mgr.RunLoop(stopCh)
+	mgr.WaitForDone()
+
+	if runCalls != 0 {
+		t.Fatalf("expected 0 engine runs when stop is already closed, got %d", runCalls)
+	}
+	gotQueued, err := mgr.GetTask(context.Background(), queued.TaskID)
+	if err != nil {
+		t.Fatalf("GetTask(%s): %v", queued.TaskID, err)
+	}
+	if gotQueued.Status != StatusInterrupted {
+		t.Fatalf("expected queued task to be marked interrupted on shutdown, got %s", gotQueued.Status)
+	}
+
+	// Any CreateTask call during/after shutdown must be rejected and not persisted.
+	if _, err := mgr.CreateTask(context.Background(), spec, "admin"); err == nil {
+		t.Fatalf("expected CreateTask to be rejected after shutdown")
+	}
+	page, err := mgr.ListTasks(context.Background(), ListTasksFilter{Mesh: "default"})
+	if err != nil {
+		t.Fatalf("ListTasks: %v", err)
+	}
+	if page.Total != 1 {
+		t.Fatalf("expected rejected CreateTask not to persist, got total=%d", page.Total)
+	}
+}
+
 func waitForTerminal(t *testing.T, mgr *Manager, taskID string, want TaskStatus) *Task {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)

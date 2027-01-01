@@ -52,10 +52,12 @@ type Manager struct {
 	registry *EngineRegistry
 	resolver TargetResolver
 
-	mu       sync.Mutex
-	queue    []*queuedItem
-	active   *activeExecution
-	notifyCh chan struct{}
+	mu           sync.Mutex
+	queue        []*queuedItem
+	active       *activeExecution
+	notifyCh     chan struct{}
+	stopCh       <-chan struct{}
+	shuttingDown bool
 
 	startOnce sync.Once
 	doneCh    chan struct{}
@@ -103,6 +105,13 @@ func (m *Manager) CreateTask(ctx context.Context, spec TaskSpec, createdBy strin
 	if !m.cfg.Enabled {
 		return nil, bizerror.New(bizerror.InvalidArgument, "load testing is disabled")
 	}
+
+	m.mu.Lock()
+	if m.isShuttingDownLocked() {
+		m.mu.Unlock()
+		return nil, bizerror.New(bizerror.InternalError, "admin is shutting down; cannot create new load test task")
+	}
+	m.mu.Unlock()
 
 	normalized, err := m.normalizeAndValidateSpec(spec)
 	if err != nil {
@@ -159,6 +168,10 @@ func (m *Manager) CreateTask(ctx context.Context, spec TaskSpec, createdBy strin
 	}
 
 	m.mu.Lock()
+	if m.isShuttingDownLocked() {
+		m.mu.Unlock()
+		return nil, bizerror.New(bizerror.InternalError, "admin is shutting down; cannot create new load test task")
+	}
 	if len(m.queue) >= m.cfg.MaxQueueSize {
 		m.mu.Unlock()
 		return nil, bizerror.New(
@@ -423,7 +436,18 @@ func (m *Manager) GetReportByID(ctx context.Context, reportID string) (*Report, 
 func (m *Manager) RunLoop(stop <-chan struct{}) {
 	m.startOnce.Do(func() {
 		defer close(m.doneCh)
+		m.mu.Lock()
+		m.stopCh = stop
+		m.mu.Unlock()
+
 		for {
+			select {
+			case <-stop:
+				m.markQueuedTasksInterrupted()
+				return
+			default:
+			}
+
 			item := m.dequeueNext()
 			if item != nil {
 				m.executeItem(item, stop)
@@ -670,8 +694,24 @@ func (m *Manager) requestShutdownStop(taskID string) {
 	}
 }
 
+func (m *Manager) isShuttingDownLocked() bool {
+	if m.shuttingDown {
+		return true
+	}
+	if m.stopCh != nil {
+		select {
+		case <-m.stopCh:
+			m.shuttingDown = true
+			return true
+		default:
+		}
+	}
+	return false
+}
+
 func (m *Manager) markQueuedTasksInterrupted() {
 	m.mu.Lock()
+	m.shuttingDown = true
 	remaining := m.queue
 	m.queue = nil
 	m.mu.Unlock()
