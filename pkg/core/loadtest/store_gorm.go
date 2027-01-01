@@ -252,9 +252,9 @@ func (s *GormStore) ListTasks(ctx context.Context, filter ListTasksFilter) (*Tas
 	return &TaskPageResult{Total: total, Items: items}, nil
 }
 
-func (s *GormStore) SaveReport(ctx context.Context, report *Report) error {
-	if report == nil || report.ReportID == "" || report.TaskID == "" {
-		return fmt.Errorf("report, reportId, or taskId is empty")
+func (s *GormStore) FinalizeTask(ctx context.Context, task *Task, report *Report) error {
+	if err := validateFinalization(task, report); err != nil {
+		return err
 	}
 
 	taskSnapBytes, err := json.Marshal(report.Task)
@@ -348,7 +348,7 @@ func (s *GormStore) SaveReport(ctx context.Context, report *Report) error {
 			}
 		}
 
-		return nil
+		return (&GormStore{db: tx}).UpdateTask(ctx, task)
 	})
 }
 

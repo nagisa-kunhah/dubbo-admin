@@ -35,8 +35,18 @@ type Store interface {
 	UpdateTask(ctx context.Context, task *Task) error
 	GetTask(ctx context.Context, taskID string) (*Task, error)
 	ListTasks(ctx context.Context, filter ListTasksFilter) (*TaskPageResult, error)
-	SaveReport(ctx context.Context, report *Report) error
+	// FinalizeTask publishes the terminal task and its report atomically.
+	FinalizeTask(ctx context.Context, task *Task, report *Report) error
 	GetReportByTaskID(ctx context.Context, taskID string) (*Report, error)
 	GetReportByID(ctx context.Context, reportID string) (*Report, error)
 	MarkIncompleteTasksInterrupted(ctx context.Context, reason string) (int64, error)
+}
+
+func validateFinalization(task *Task, report *Report) error {
+	if task == nil || !task.Status.IsTerminal() || task.TaskID == "" || task.ReportID == "" ||
+		report == nil || report.Live || report.TaskID != task.TaskID || report.ReportID != task.ReportID ||
+		report.Task.TaskID != task.TaskID || report.Task.Status != task.Status {
+		return errors.New("loadtest: expected matching terminal task and report")
+	}
+	return nil
 }

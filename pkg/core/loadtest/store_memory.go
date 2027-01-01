@@ -155,9 +155,13 @@ func (s *MemoryStore) ListTasks(_ context.Context, filter ListTasksFilter) (*Tas
 	}, nil
 }
 
-func (s *MemoryStore) SaveReport(_ context.Context, report *Report) error {
-	if report == nil || report.ReportID == "" || report.TaskID == "" {
-		return fmt.Errorf("report, reportId, or taskId is empty")
+func (s *MemoryStore) FinalizeTask(_ context.Context, task *Task, report *Report) error {
+	if err := validateFinalization(task, report); err != nil {
+		return err
+	}
+	final, err := cloneTask(task)
+	if err != nil {
+		return err
 	}
 	cloned, err := cloneReport(report)
 	if err != nil {
@@ -165,6 +169,10 @@ func (s *MemoryStore) SaveReport(_ context.Context, report *Report) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if _, ok := s.tasks[final.TaskID]; !ok {
+		return ErrTaskNotFound
+	}
+	s.tasks[final.TaskID] = final
 	s.reportsByID[cloned.ReportID] = cloned
 	s.reportByTask[cloned.TaskID] = cloned.ReportID
 	return nil
