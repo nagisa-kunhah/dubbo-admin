@@ -534,3 +534,41 @@ func TestStderrTail(t *testing.T) {
 		}
 	}
 }
+
+type failingCancelStore struct {
+	Store
+	err error
+}
+
+func (s *failingCancelStore) UpdateTask(ctx context.Context, task *Task) error {
+	if s.err != nil {
+		return s.err
+	}
+	return s.Store.UpdateTask(ctx, task)
+}
+
+func TestQueuedCancellationPreservesPositionOnWriteFailure(t *testing.T) {
+	ctx := context.Background()
+	store := &failingCancelStore{Store: NewMemoryStore(), err: errors.New("write failed")}
+	m := NewManager(nil, store, nil, nil)
+	task := &Task{Status: StatusQueued}
+	if err := store.CreateTask(ctx, task); err != nil {
+		t.Fatal(err)
+	}
+	m.queue = []*queuedItem{{taskID: "before"}, {taskID: task.TaskID}, {taskID: "after"}}
+	if _, err := m.StopTask(ctx, task.TaskID); !errors.Is(err, store.err) {
+		t.Fatal(err)
+	}
+	current, err := m.GetTask(ctx, task.TaskID)
+	if err != nil || current.Status != StatusQueued || current.QueuePosition != 2 {
+		t.Fatalf("lost queued task: %+v %v", current, err)
+	}
+	store.err = nil
+	if _, err := m.StopTask(ctx, task.TaskID); err != nil {
+		t.Fatal(err)
+	}
+	current, err = m.GetTask(ctx, task.TaskID)
+	if err != nil || current.Status != StatusStopped || len(m.queue) != 2 || m.queue[1].taskID != "after" {
+		t.Fatalf("retry failed: %+v %v", current, err)
+	}
+}

@@ -317,14 +317,16 @@ func (m *Manager) ListTasks(ctx context.Context, filter ListTasksFilter) (*TaskP
 func (m *Manager) StopTask(ctx context.Context, taskID string) (*Task, error) {
 	m.mu.Lock()
 
-	// Case 1: queued -> remove from queue and transition directly to stopped.
+	// Case 1: Keep the queue locked until cancellation is persisted so the worker cannot dequeue it.
 	for i, item := range m.queue {
 		if item.taskID == taskID {
-			m.queue = append(m.queue[:i], m.queue[i+1:]...)
-			m.mu.Unlock()
+			defer m.mu.Unlock()
 
 			task, err := m.store.GetTask(ctx, taskID)
 			if err != nil {
+				if !errors.Is(err, ErrTaskNotFound) {
+					return nil, err
+				}
 				return nil, bizerror.New(bizerror.NotFoundError, fmt.Sprintf("load test task %s not found", taskID))
 			}
 			if err := Transition(task, StatusStopped); err != nil {
@@ -338,6 +340,9 @@ func (m *Manager) StopTask(ctx context.Context, taskID string) (*Task, error) {
 			if err := m.store.UpdateTask(ctx, task); err != nil {
 				return nil, err
 			}
+			copy(m.queue[i:], m.queue[i+1:])
+			m.queue[len(m.queue)-1] = nil
+			m.queue = m.queue[:len(m.queue)-1]
 			return task, nil
 		}
 	}
