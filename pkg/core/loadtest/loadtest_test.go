@@ -150,12 +150,12 @@ func TestParseK6MetricLine(t *testing.T) {
 		t.Fatalf("expected non-dubbo metric ignored")
 	}
 
-	line := `{"type":"Point","metric":"dubbo_rpc_duration","data":{"time":"2026-10-31T00:00:01.000Z","value":100.5,"tags":{"phase":"measurement","outcome":"timeout","error_code":"TIMEOUT"}}}`
+	line := `{"type":"Point","metric":"dubbo_rpc_duration","data":{"time":"2026-10-31T00:00:01.000Z","value":100.5,"tags":{"phase":"measurement","outcome":"timeout","error_code":"TIMEOUT","error_msg":"context deadline exceeded"}}}`
 	s, ok := parseK6MetricLine([]byte(line))
 	if !ok {
 		t.Fatalf("expected valid dubbo_rpc_duration sample")
 	}
-	if s.Phase != PhaseMeasurement || s.Outcome != OutcomeTimeout || s.ErrorCode != "TIMEOUT" || s.LatencyMs != 100.5 {
+	if s.Phase != PhaseMeasurement || s.Outcome != OutcomeTimeout || s.ErrorCode != "TIMEOUT" || s.ErrorMsg != "context deadline exceeded" || s.LatencyMs != 100.5 {
 		t.Fatalf("unexpected sample: %+v", s)
 	}
 }

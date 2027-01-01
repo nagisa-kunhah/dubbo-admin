@@ -20,6 +20,7 @@ package dubbo
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	protocolbase "dubbo.apache.org/dubbo-go/v3/protocol/base"
@@ -94,5 +95,19 @@ func TestClassifyError(t *testing.T) {
 				t.Fatalf("classifyError() = (%s, %s), want (%s, %s)", gotOutcome, gotCode, tc.wantOutcome, tc.wantCode)
 			}
 		})
+	}
+}
+
+func TestFormatErrorMessage(t *testing.T) {
+	if got := formatErrorMessage(nil); got != "" {
+		t.Fatalf("expected empty string for nil error, got %q", got)
+	}
+	if got := formatErrorMessage(errors.New("  dial tcp\n\t127.0.0.1:20000:   connection refused  ")); got != "dial tcp 127.0.0.1:20000: connection refused" {
+		t.Fatalf("unexpected normalized error message: %q", got)
+	}
+	longErr := errors.New(strings.Repeat("x", maxErrorMsgRunes+25))
+	got := formatErrorMessage(longErr)
+	if len([]rune(got)) != maxErrorMsgRunes || !strings.HasSuffix(got, "...") {
+		t.Fatalf("expected truncated message of length %d ending with ..., got len=%d (%q)", maxErrorMsgRunes, len([]rune(got)), got)
 	}
 }

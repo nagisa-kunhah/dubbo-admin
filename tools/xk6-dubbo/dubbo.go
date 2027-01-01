@@ -270,7 +270,8 @@ func (c *Client) Invoke(methodName string, argsJSON string, opts InvokeOptions) 
 	}
 
 	outcome, errorCode := classifyError(invokeErr, callCtx.Err())
-	c.emitMetric(vuCtx, completedAt, latencyMs, phase, outcome, errorCode)
+	errorMsg := formatErrorMessage(invokeErr)
+	c.emitMetric(vuCtx, completedAt, latencyMs, phase, outcome, errorCode, errorMsg)
 
 	res := &InvokeResult{
 		OK:        invokeErr == nil,
@@ -284,7 +285,7 @@ func (c *Client) Invoke(methodName string, argsJSON string, opts InvokeOptions) 
 	return res, nil
 }
 
-func (c *Client) emitMetric(vuCtx context.Context, completedAt time.Time, latencyMs float64, phase, outcome, errorCode string) {
+func (c *Client) emitMetric(vuCtx context.Context, completedAt time.Time, latencyMs float64, phase, outcome, errorCode, errorMsg string) {
 	if c.mi == nil || c.mi.rpcDuration == nil {
 		return
 	}
@@ -299,6 +300,9 @@ func (c *Client) emitMetric(vuCtx context.Context, completedAt time.Time, latenc
 	}
 	if errorCode != "" {
 		tagMap["error_code"] = errorCode
+	}
+	if errorMsg != "" {
+		tagMap["error_msg"] = errorMsg
 	}
 
 	tags := state.Tags.GetCurrentValues().Tags.WithTagsFromMap(tagMap)
@@ -339,4 +343,18 @@ func classifyError(invokeErr error, callCtxErr error) (string, string) {
 		return outcomeRPCError, errorCodeRPCError
 	}
 	return outcomeBizError, errorCodeBizError
+}
+
+const maxErrorMsgRunes = 200
+
+func formatErrorMessage(err error) string {
+	if err == nil {
+		return ""
+	}
+	normalized := strings.Join(strings.Fields(err.Error()), " ")
+	runes := []rune(normalized)
+	if len(runes) > maxErrorMsgRunes {
+		return string(runes[:maxErrorMsgRunes-3]) + "..."
+	}
+	return normalized
 }

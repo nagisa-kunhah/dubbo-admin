@@ -25,12 +25,18 @@ RUN yarn build
 
 
 FROM golang:1.26 AS k6-builder
+ARG TARGETOS
+ARG TARGETARCH
+ARG GOPROXY=https://proxy.golang.org,direct
 WORKDIR /app
-ENV GOPROXY=https://goproxy.cn,direct
+ENV GOPROXY=${GOPROXY}
 COPY Makefile ./
 RUN make install-xk6
 COPY tools/xk6-dubbo/ tools/xk6-dubbo/
-RUN CGO_ENABLED=0 make build-k6
+RUN CGO_ENABLED=0 \
+    GOOS=${TARGETOS:-linux} \
+    GOARCH=${TARGETARCH:-amd64} \
+    make build-k6
 
 
 # Build backend

@@ -455,5 +455,6 @@ func parseK6MetricLine(line []byte) (Sample, bool) {
 		Phase:       phase,
 		Outcome:     outcome,
 		ErrorCode:   strings.TrimSpace(parsed.Data.Tags["error_code"]),
+		ErrorMsg:    strings.TrimSpace(parsed.Data.Tags["error_msg"]),
 	}, true
 }
