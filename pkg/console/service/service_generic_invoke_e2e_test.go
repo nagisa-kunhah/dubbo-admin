@@ -32,6 +32,7 @@ import (
 	appcfg "github.com/apache/dubbo-admin/pkg/config/app"
 	"github.com/apache/dubbo-admin/pkg/console/counter"
 	"github.com/apache/dubbo-admin/pkg/console/model"
+	"github.com/apache/dubbo-admin/pkg/core/loadtest"
 	"github.com/apache/dubbo-admin/pkg/core/lock"
 	"github.com/apache/dubbo-admin/pkg/core/manager"
 	meshresource "github.com/apache/dubbo-admin/pkg/core/resource/apis/mesh/v1alpha1"
@@ -64,6 +65,7 @@ func (c *genericServiceE2EContext) ResourceManager() manager.ResourceManager {
 	return c.rm
 }
 func (c *genericServiceE2EContext) AppContext() context.Context            { return context.Background() }
+func (*genericServiceE2EContext) LoadTestManager() *loadtest.Manager       { return nil }
 func (c *genericServiceE2EContext) CounterManager() counter.CounterManager { return nil }
 func (c *genericServiceE2EContext) Config() appcfg.AdminConfig             { return appcfg.AdminConfig{} }
 func (c *genericServiceE2EContext) LockManager() lock.Lock                 { return nil }
