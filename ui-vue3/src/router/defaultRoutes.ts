@@ -747,6 +747,20 @@ export const routes: Readonly<RouteRecordType[]> = [
         ]
       },
       {
+        path: '/loadtest',
+        name: 'serviceLoadTesting',
+        redirect: 'tasks',
+        meta: { icon: 'material-symbols:speed-outline', keepSubmenu: true },
+        children: [
+          {
+            path: '/tasks',
+            name: 'loadtest',
+            component: () => import('../views/resources/services/tabs/loadtest.vue'),
+            meta: {}
+          }
+        ]
+      },
+      {
         path: '/common',
         name: 'commonDemo',
         redirect: 'tab',
