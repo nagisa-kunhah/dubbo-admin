@@ -23,6 +23,7 @@ import (
 
 	"github.com/apache/dubbo-admin/pkg/config/app"
 	"github.com/apache/dubbo-admin/pkg/console/counter"
+	"github.com/apache/dubbo-admin/pkg/core/loadtest"
 	"github.com/apache/dubbo-admin/pkg/core/manager"
 	"github.com/apache/dubbo-admin/pkg/core/runtime"
 	"github.com/apache/dubbo-admin/pkg/core/versioning"
@@ -37,6 +38,7 @@ type Context interface {
 	AppContext() ctx.Context
 	LockManager() lock.Lock
 	RuleVersioning() *versioning.Service
+	LoadTestManager() *loadtest.Manager
 }
 
 var _ Context = &context{}
@@ -94,4 +96,16 @@ func (c *context) RuleVersioning() *versioning.Service {
 		return nil
 	}
 	return versioningComp.Service()
+}
+
+func (c *context) LoadTestManager() *loadtest.Manager {
+	comp, err := c.coreRt.GetComponent(loadtest.ComponentType)
+	if err != nil {
+		return nil
+	}
+	ltComp, ok := comp.(loadtest.Component)
+	if !ok {
+		return nil
+	}
+	return ltComp.Manager()
 }

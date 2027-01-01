@@ -33,6 +33,7 @@ import (
 	versioningcfg "github.com/apache/dubbo-admin/pkg/config/versioning"
 	"github.com/apache/dubbo-admin/pkg/console/counter"
 	"github.com/apache/dubbo-admin/pkg/core/governor"
+	"github.com/apache/dubbo-admin/pkg/core/loadtest"
 	"github.com/apache/dubbo-admin/pkg/core/lock"
 	"github.com/apache/dubbo-admin/pkg/core/manager"
 	meshresource "github.com/apache/dubbo-admin/pkg/core/resource/apis/mesh/v1alpha1"
@@ -58,6 +59,7 @@ func (c *testContext) Config() appcfg.AdminConfig               { return *c.cfg 
 func (c *testContext) AppContext() context.Context              { return context.Background() }
 func (c *testContext) LockManager() lock.Lock                   { return c.lockMgr }
 func (c *testContext) RuleVersioning() *versioning.Service      { return c.versioningSvc }
+func (c *testContext) LoadTestManager() *loadtest.Manager       { return nil }
 
 type recordingLock struct {
 	mu     sync.Mutex

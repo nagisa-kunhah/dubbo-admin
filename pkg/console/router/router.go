@@ -170,6 +170,17 @@ func InitRouter(r *gin.Engine, ctx consolectx.Context) error {
 	}
 
 	{
+		loadtestGroup := protected.Group("/loadtest")
+		loadtestGroup.GET("/engines", handler.GetLoadTestEngines(ctx))
+		loadtestGroup.POST("/tasks", handler.CreateLoadTestTask(ctx))
+		loadtestGroup.GET("/tasks", handler.ListLoadTestTasks(ctx))
+		loadtestGroup.GET("/tasks/:taskId", handler.GetLoadTestTask(ctx))
+		loadtestGroup.POST("/tasks/:taskId/stop", handler.StopLoadTestTask(ctx))
+		loadtestGroup.GET("/tasks/:taskId/report", handler.GetLoadTestTaskReport(ctx))
+		loadtestGroup.GET("/reports/:reportId", handler.GetLoadTestReportByID(ctx))
+	}
+
+	{
 		affinityRule := protected.Group("/affinity-rule")
 		affinityRule.GET("/search", handler.AffinityRuleSearch(ctx))
 		affinityRule.GET("/:ruleName/versions", handler.ListRuleVersions(ctx, meshresource.AffinityRouteKind))

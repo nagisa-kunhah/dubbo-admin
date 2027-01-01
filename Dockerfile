@@ -24,6 +24,15 @@ COPY ui-vue3/ ./
 RUN yarn build
 
 
+FROM golang:1.26 AS k6-builder
+WORKDIR /app
+ENV GOPROXY=https://goproxy.cn,direct
+COPY Makefile ./
+RUN make install-xk6
+COPY tools/xk6-dubbo/ tools/xk6-dubbo/
+RUN CGO_ENABLED=0 make build-k6
+
+
 # Build backend
 FROM swr.cn-north-4.myhuaweicloud.com/ddn-k8s/docker.io/golang:1.24 AS builder
 ARG TARGETOS
@@ -53,6 +62,7 @@ RUN addgroup -g 65532 app \
 
 WORKDIR /app
 COPY --from=builder /app/dubbo-admin /app/dubbo-admin
+COPY --from=k6-builder /app/bin/k6-dubbo /app/k6-dubbo
 USER 65532:65532
 
 ENTRYPOINT ["./dubbo-admin"]
