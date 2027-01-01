@@ -24,12 +24,20 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 
 	"github.com/apache/dubbo-admin/pkg/common/bizerror"
 	loadtestcfg "github.com/apache/dubbo-admin/pkg/config/loadtest"
 	"github.com/apache/dubbo-admin/pkg/core/logger"
+)
+
+const (
+	maxTaskNameLength = 255
+	maxTimeoutMs      = 60000
+	maxBucketSeconds  = 3600
+	maxPageSize       = 100
 )
 
 type queuedItem struct {
@@ -153,6 +161,9 @@ func (m *Manager) CreateTask(ctx context.Context, spec TaskSpec, createdBy strin
 		taskName = fmt.Sprintf("%s.%s", targetSnapshot.ServiceName, targetSnapshot.MethodName)
 	}
 
+	if utf8.RuneCountInString(taskName) > maxTaskNameLength {
+		return nil, bizerror.New(bizerror.InvalidArgument, "generated task name exceeds 255 characters, specify a shorter name")
+	}
 	task := &Task{
 		Name:           taskName,
 		Engine:         normalized.Engine,
@@ -201,6 +212,15 @@ func (m *Manager) CreateTask(ctx context.Context, spec TaskSpec, createdBy strin
 }
 
 func (m *Manager) normalizeAndValidateSpec(spec TaskSpec) (TaskSpec, error) {
+	if utf8.RuneCountInString(spec.Name) > maxTaskNameLength {
+		return spec, bizerror.New(bizerror.InvalidArgument, "name exceeds 255 characters")
+	}
+	if spec.Load.TimeoutMs < 0 || spec.Load.TimeoutMs > maxTimeoutMs {
+		return spec, bizerror.New(bizerror.InvalidArgument, "timeoutMs must be between 0 and 60000")
+	}
+	if spec.Load.BucketSeconds < 0 || spec.Load.BucketSeconds > maxBucketSeconds {
+		return spec, bizerror.New(bizerror.InvalidArgument, "bucketSeconds must be between 0 and 3600")
+	}
 	spec.Engine = strings.TrimSpace(spec.Engine)
 	if spec.Engine == "" {
 		spec.Engine = EngineNameK6
@@ -267,6 +287,9 @@ func (m *Manager) GetTask(ctx context.Context, taskID string) (*Task, error) {
 
 // ListTasks queries persisted tasks with optional filtering and enriches active/queued state.
 func (m *Manager) ListTasks(ctx context.Context, filter ListTasksFilter) (*TaskPageResult, error) {
+	if filter.PageSize > maxPageSize {
+		return nil, bizerror.New(bizerror.InvalidArgument, "pageSize exceeds 100")
+	}
 	res, err := m.store.ListTasks(ctx, filter)
 	if err != nil {
 		return nil, err

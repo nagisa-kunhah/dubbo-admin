@@ -214,6 +214,13 @@ func pickSerialization(rpcInstanceRes *meshresource.RPCInstanceResource) string 
 // PrepareDatasetLines validates payload arguments against method parameter types and
 // normalizes them into compact JSON array lines (one JSON array per invocation row).
 func PrepareDatasetLines(parameterTypes []string, payload PayloadConfig) ([]string, PayloadSummary, error) {
+	const maxDatasetBytes, maxDatasetLines = 1 << 20, 10000
+	if len(payload.DatasetText) > maxDatasetBytes {
+		return nil, PayloadSummary{}, bizerror.New(bizerror.InvalidArgument, "datasetText exceeds 1 MiB")
+	}
+	if strings.Count(strings.TrimSuffix(payload.DatasetText, "\n"), "\n") >= maxDatasetLines {
+		return nil, PayloadSummary{}, bizerror.New(bizerror.InvalidArgument, "datasetText exceeds 10000 lines")
+	}
 	mode := payload.Mode
 	if mode == "" {
 		mode = PayloadModeFixed

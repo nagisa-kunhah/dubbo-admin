@@ -489,3 +489,30 @@ func TestWarmupEndsAtMeasurementStart(t *testing.T) {
 		t.Fatal("warmup must release VUs at the measurement boundary")
 	}
 }
+
+func TestRequestLimits(t *testing.T) {
+	m := NewManager(nil, nil, nil, nil)
+	spec := TaskSpec{Name: strings.Repeat("测", 255), Load: LoadConfig{Concurrency: 1, DurationSec: 1, TimeoutMs: 60000, BucketSeconds: 3600}}
+	if _, err := m.normalizeAndValidateSpec(spec); err != nil {
+		t.Fatal(err)
+	}
+	for field, change := range map[string]func(*TaskSpec){
+		"name":          func(s *TaskSpec) { s.Name += "试" },
+		"timeoutMs":     func(s *TaskSpec) { s.Load.TimeoutMs++ },
+		"bucketSeconds": func(s *TaskSpec) { s.Load.BucketSeconds++ },
+	} {
+		bad := spec
+		change(&bad)
+		if _, err := m.normalizeAndValidateSpec(bad); err == nil {
+			t.Errorf("accepted oversized %s", field)
+		}
+	}
+	if _, err := m.ListTasks(context.Background(), ListTasksFilter{PageSize: 101}); err == nil {
+		t.Error("accepted oversized page")
+	}
+	for _, data := range []string{strings.Repeat(" ", 1<<20) + "[]", strings.Repeat("[]\n", 10001)} {
+		if _, _, err := PrepareDatasetLines(nil, PayloadConfig{Mode: PayloadModeJSONL, DatasetText: data}); err == nil {
+			t.Error("accepted oversized dataset")
+		}
+	}
+}
