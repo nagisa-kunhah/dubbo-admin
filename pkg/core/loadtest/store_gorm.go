@@ -22,12 +22,27 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
 	"strconv"
 	"time"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
+	"gorm.io/gorm/schema"
 )
+
+// longText stores larger JSON payloads as MEDIUMTEXT on MySQL (avoiding the 64 KiB TEXT cap)
+// and TEXT on PostgreSQL/SQLite.
+type longText string
+
+func (longText) GormDBDataType(db *gorm.DB, _ *schema.Field) string {
+	switch db.Dialector.Name() {
+	case "mysql":
+		return "MEDIUMTEXT"
+	default:
+		return "TEXT"
+	}
+}
 
 type taskRecord struct {
 	TaskID             int64      `gorm:"primaryKey;autoIncrement"`
@@ -67,6 +82,8 @@ type reportRecord struct {
 	IsPartial          bool      `gorm:"not null"`
 	HasMeasurement     bool      `gorm:"not null"`
 	TaskSnapshotJSON   string    `gorm:"type:text;not null"`
+	TimelineJSON       longText  `gorm:"not null"`
+	ErrorsJSON         longText  `gorm:"not null"`
 	TotalRequests      int64     `gorm:"not null"`
 	SuccessCount       int64     `gorm:"not null"`
 	FailureCount       int64     `gorm:"not null"`
@@ -87,37 +104,6 @@ type reportRecord struct {
 
 func (reportRecord) TableName() string { return "loadtest_reports" }
 
-type reportBucketRecord struct {
-	ID            uint      `gorm:"primaryKey;autoIncrement"`
-	ReportID      string    `gorm:"size:64;index:idx_loadtest_bucket_report,priority:1;not null"`
-	BucketIndex   int       `gorm:"index:idx_loadtest_bucket_report,priority:2;not null"`
-	Timestamp     time.Time `gorm:"not null"`
-	TotalRequests int64     `gorm:"not null"`
-	SuccessCount  int64     `gorm:"not null"`
-	FailureCount  int64     `gorm:"not null"`
-	TimeoutCount  int64     `gorm:"not null"`
-	ThroughputRPS float64   `gorm:"not null"`
-	ErrorRate     float64   `gorm:"not null"`
-	AvgLatencyMs  float64   `gorm:"not null"`
-	P50LatencyMs  float64   `gorm:"not null"`
-	P95LatencyMs  float64   `gorm:"not null"`
-	P99LatencyMs  float64   `gorm:"not null"`
-}
-
-func (reportBucketRecord) TableName() string { return "loadtest_report_buckets" }
-
-type reportErrorRecord struct {
-	ID            uint    `gorm:"primaryKey;autoIncrement"`
-	ReportID      string  `gorm:"size:64;index;not null"`
-	Outcome       string  `gorm:"size:32;not null"`
-	ErrorCode     string  `gorm:"size:128;not null"`
-	Count         int64   `gorm:"not null"`
-	Ratio         float64 `gorm:"not null"`
-	SampleMessage string  `gorm:"type:text"`
-}
-
-func (reportErrorRecord) TableName() string { return "loadtest_report_errors" }
-
 // GormStore persists load test tasks and reports in MySQL or PostgreSQL via GORM.
 type GormStore struct {
 	db *gorm.DB
@@ -130,7 +116,7 @@ func NewGormStore(db *gorm.DB) (*GormStore, error) {
 	if db == nil {
 		return nil, fmt.Errorf("gorm db is nil")
 	}
-	if err := db.AutoMigrate(&taskRecord{}, &reportRecord{}, &reportBucketRecord{}, &reportErrorRecord{}); err != nil {
+	if err := db.AutoMigrate(&taskRecord{}, &reportRecord{}); err != nil {
 		return nil, fmt.Errorf("auto-migrate loadtest tables failed: %w", err)
 	}
 	return &GormStore{db: db}, nil
@@ -261,6 +247,14 @@ func (s *GormStore) FinalizeTask(ctx context.Context, task *Task, report *Report
 	if err != nil {
 		return err
 	}
+	timelineBytes, err := json.Marshal(normalizeTimeline(report.Timeline))
+	if err != nil {
+		return err
+	}
+	errorsBytes, err := json.Marshal(normalizeErrorStats(report.Errors))
+	if err != nil {
+		return err
+	}
 
 	id, ok := parseTaskID(report.TaskID)
 	if !ok {
@@ -273,6 +267,8 @@ func (s *GormStore) FinalizeTask(ctx context.Context, task *Task, report *Report
 		IsPartial:        report.IsPartial,
 		HasMeasurement:   report.HasMeasurement,
 		TaskSnapshotJSON: string(taskSnapBytes),
+		TimelineJSON:     longText(timelineBytes),
+		ErrorsJSON:       longText(errorsBytes),
 		ExportStatus:     report.ExportStatus,
 		AIAnalysisStatus: report.AIAnalysisStatus,
 		GeneratedAt:      report.GeneratedAt.UTC(),
@@ -299,53 +295,6 @@ func (s *GormStore) FinalizeTask(ctx context.Context, task *Task, report *Report
 			UpdateAll: true,
 		}).Create(&rec).Error; err != nil {
 			return err
-		}
-
-		if err := tx.Where("report_id = ?", report.ReportID).Delete(&reportBucketRecord{}).Error; err != nil {
-			return err
-		}
-		if len(report.Timeline) > 0 {
-			buckets := make([]reportBucketRecord, 0, len(report.Timeline))
-			for _, b := range report.Timeline {
-				buckets = append(buckets, reportBucketRecord{
-					ReportID:      report.ReportID,
-					BucketIndex:   b.BucketIndex,
-					Timestamp:     b.Timestamp.UTC(),
-					TotalRequests: b.TotalRequests,
-					SuccessCount:  b.SuccessCount,
-					FailureCount:  b.FailureCount,
-					TimeoutCount:  b.TimeoutCount,
-					ThroughputRPS: b.ThroughputRPS,
-					ErrorRate:     b.ErrorRate,
-					AvgLatencyMs:  b.AvgLatencyMs,
-					P50LatencyMs:  b.P50LatencyMs,
-					P95LatencyMs:  b.P95LatencyMs,
-					P99LatencyMs:  b.P99LatencyMs,
-				})
-			}
-			if err := tx.CreateInBatches(&buckets, 200).Error; err != nil {
-				return err
-			}
-		}
-
-		if err := tx.Where("report_id = ?", report.ReportID).Delete(&reportErrorRecord{}).Error; err != nil {
-			return err
-		}
-		if len(report.Errors) > 0 {
-			errs := make([]reportErrorRecord, 0, len(report.Errors))
-			for _, e := range report.Errors {
-				errs = append(errs, reportErrorRecord{
-					ReportID:      report.ReportID,
-					Outcome:       string(e.Outcome),
-					ErrorCode:     e.ErrorCode,
-					Count:         e.Count,
-					Ratio:         e.Ratio,
-					SampleMessage: e.SampleMessage,
-				})
-			}
-			if err := tx.CreateInBatches(&errs, 200).Error; err != nil {
-				return err
-			}
 		}
 
 		return (&GormStore{db: tx}).UpdateTask(ctx, task)
@@ -380,47 +329,26 @@ func (s *GormStore) GetReportByID(ctx context.Context, reportID string) (*Report
 	return s.hydrateReport(ctx, &rec)
 }
 
-func (s *GormStore) hydrateReport(ctx context.Context, rec *reportRecord) (*Report, error) {
+func (s *GormStore) hydrateReport(_ context.Context, rec *reportRecord) (*Report, error) {
 	var taskSnap ReportTaskSnapshot
 	if err := json.Unmarshal([]byte(rec.TaskSnapshotJSON), &taskSnap); err != nil {
 		return nil, err
 	}
 
-	var bucketRecs []reportBucketRecord
-	if err := s.db.WithContext(ctx).Where("report_id = ?", rec.ReportID).Order("bucket_index ASC").Find(&bucketRecs).Error; err != nil {
-		return nil, err
-	}
-	timeline := make([]TimelineBucket, 0, len(bucketRecs))
-	for _, b := range bucketRecs {
-		timeline = append(timeline, TimelineBucket{
-			BucketIndex:   b.BucketIndex,
-			Timestamp:     b.Timestamp.UTC(),
-			TotalRequests: b.TotalRequests,
-			SuccessCount:  b.SuccessCount,
-			FailureCount:  b.FailureCount,
-			TimeoutCount:  b.TimeoutCount,
-			ThroughputRPS: b.ThroughputRPS,
-			ErrorRate:     b.ErrorRate,
-			AvgLatencyMs:  b.AvgLatencyMs,
-			P50LatencyMs:  b.P50LatencyMs,
-			P95LatencyMs:  b.P95LatencyMs,
-			P99LatencyMs:  b.P99LatencyMs,
-		})
+	timeline := make([]TimelineBucket, 0)
+	if rec.TimelineJSON != "" {
+		if err := json.Unmarshal([]byte(rec.TimelineJSON), &timeline); err != nil {
+			return nil, err
+		}
+		timeline = normalizeTimeline(timeline)
 	}
 
-	var errRecs []reportErrorRecord
-	if err := s.db.WithContext(ctx).Where("report_id = ?", rec.ReportID).Order("count DESC, outcome ASC, error_code ASC").Find(&errRecs).Error; err != nil {
-		return nil, err
-	}
-	errStats := make([]ErrorCategoryStat, 0, len(errRecs))
-	for _, e := range errRecs {
-		errStats = append(errStats, ErrorCategoryStat{
-			Outcome:       SampleOutcome(e.Outcome),
-			ErrorCode:     e.ErrorCode,
-			Count:         e.Count,
-			Ratio:         e.Ratio,
-			SampleMessage: e.SampleMessage,
-		})
+	errStats := make([]ErrorCategoryStat, 0)
+	if rec.ErrorsJSON != "" {
+		if err := json.Unmarshal([]byte(rec.ErrorsJSON), &errStats); err != nil {
+			return nil, err
+		}
+		errStats = normalizeErrorStats(errStats)
 	}
 
 	report := &Report{
@@ -479,6 +407,33 @@ func (s *GormStore) MarkIncompleteTasksInterrupted(ctx context.Context, reason s
 func parseTaskID(s string) (int64, bool) {
 	id, err := strconv.ParseInt(s, 10, 64)
 	return id, err == nil && id > 0 && strconv.FormatInt(id, 10) == s
+}
+
+func normalizeTimeline(src []TimelineBucket) []TimelineBucket {
+	out := make([]TimelineBucket, len(src))
+	for i, b := range src {
+		b.Timestamp = b.Timestamp.UTC()
+		out[i] = b
+	}
+	sort.Slice(out, func(i, j int) bool {
+		return out[i].BucketIndex < out[j].BucketIndex
+	})
+	return out
+}
+
+func normalizeErrorStats(src []ErrorCategoryStat) []ErrorCategoryStat {
+	out := make([]ErrorCategoryStat, len(src))
+	copy(out, src)
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Count != out[j].Count {
+			return out[i].Count > out[j].Count
+		}
+		if out[i].Outcome != out[j].Outcome {
+			return out[i].Outcome < out[j].Outcome
+		}
+		return out[i].ErrorCode < out[j].ErrorCode
+	})
+	return out
 }
 
 func toTaskRecord(task *Task) (*taskRecord, error) {

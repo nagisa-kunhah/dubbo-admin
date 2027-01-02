@@ -59,11 +59,9 @@ func TestFinalizeTaskRollsBackReportAndDetails(t *testing.T) {
 	current, err := s.GetTask(ctx, task.TaskID)
 	require.NoError(t, err)
 	require.Equal(t, StatusFinalizing, current.Status)
-	for _, model := range []any{&reportRecord{}, &reportBucketRecord{}, &reportErrorRecord{}} {
-		var count int64
-		require.NoError(t, db.Model(model).Count(&count).Error)
-		require.Zero(t, count)
-	}
+	var count int64
+	require.NoError(t, db.Model(&reportRecord{}).Count(&count).Error)
+	require.Zero(t, count)
 	require.NoError(t, db.Exec("DROP TRIGGER fail_final").Error)
 	require.NoError(t, s.FinalizeTask(ctx, task, report))
 	current, err = s.GetTask(ctx, task.TaskID)
@@ -75,4 +73,90 @@ func TestFinalizeTaskRollsBackReportAndDetails(t *testing.T) {
 	require.Equal(t, current.Status, saved.Task.Status)
 	require.Len(t, saved.Timeline, 1)
 	require.Len(t, saved.Errors, 1)
+}
+
+func TestGormStoreTwoTableReportJSONRoundTrip(t *testing.T) {
+	ctx := context.Background()
+	db, err := gorm.Open(sqlite.Open(":memory:"))
+	require.NoError(t, err)
+	pool, err := db.DB()
+	require.NoError(t, err)
+	pool.SetMaxOpenConns(1)
+	t.Cleanup(func() { pool.Close() })
+
+	s, err := NewGormStore(db)
+	require.NoError(t, err)
+
+	// Only loadtest_tasks and loadtest_reports should be created.
+	require.True(t, db.Migrator().HasTable("loadtest_tasks"))
+	require.True(t, db.Migrator().HasTable("loadtest_reports"))
+	require.False(t, db.Migrator().HasTable("loadtest_report_buckets"))
+	require.False(t, db.Migrator().HasTable("loadtest_report_errors"))
+
+	task := &Task{Status: StatusFinalizing, ReportID: "r-json", CreatedAt: time.Now()}
+	require.NoError(t, s.CreateTask(ctx, task))
+	task.Status = StatusCompleted
+	task.UpdatedAt = time.Now()
+	task.HasMeasurement = true
+	task.Summary = &ReportSummary{TotalRequests: 15, SuccessCount: 10, FailureCount: 5}
+
+	t1 := time.Date(2026, 12, 31, 23, 59, 59, 0, time.UTC)
+	t2 := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
+	report := &Report{
+		SchemaVersion:  "v1",
+		TaskID:         task.TaskID,
+		ReportID:       task.ReportID,
+		Task:           BuildReportTaskSnapshot(task),
+		GeneratedAt:    t2,
+		Summary:        task.Summary,
+		HasMeasurement: true,
+		// Deliberately unsorted to verify canonical ordering on persistence/load.
+		Timeline: []TimelineBucket{
+			{BucketIndex: 2, Timestamp: t2, TotalRequests: 8, SuccessCount: 6, FailureCount: 2, ThroughputRPS: 8},
+			{BucketIndex: 1, Timestamp: t1, TotalRequests: 7, SuccessCount: 4, FailureCount: 3, ThroughputRPS: 7},
+		},
+		Errors: []ErrorCategoryStat{
+			{Outcome: OutcomeRPCError, ErrorCode: "ERR_B", Count: 2, Ratio: 0.4, SampleMessage: "boom b"},
+			{Outcome: OutcomeTimeout, ErrorCode: "ERR_A", Count: 3, Ratio: 0.6, SampleMessage: "timeout a"},
+		},
+	}
+
+	require.NoError(t, s.FinalizeTask(ctx, task, report))
+
+	saved, err := s.GetReportByID(ctx, task.ReportID)
+	require.NoError(t, err)
+	require.Len(t, saved.Timeline, 2)
+	require.Equal(t, 1, saved.Timeline[0].BucketIndex)
+	require.Equal(t, 2, saved.Timeline[1].BucketIndex)
+	require.True(t, saved.Timeline[0].Timestamp.Equal(t1))
+	require.True(t, saved.Timeline[1].Timestamp.Equal(t2))
+
+	require.Len(t, saved.Errors, 2)
+	require.Equal(t, "ERR_A", saved.Errors[0].ErrorCode)
+	require.Equal(t, int64(3), saved.Errors[0].Count)
+	require.Equal(t, "ERR_B", saved.Errors[1].ErrorCode)
+	require.Equal(t, "boom b", saved.Errors[1].SampleMessage)
+
+	// Empty timeline/errors should round-trip as non-nil empty slices.
+	emptyTask := &Task{Status: StatusFinalizing, ReportID: "r-empty", CreatedAt: time.Now()}
+	require.NoError(t, s.CreateTask(ctx, emptyTask))
+	emptyTask.Status = StatusCompleted
+	emptyTask.UpdatedAt = time.Now()
+	emptyReport := &Report{
+		SchemaVersion: "v1",
+		TaskID:        emptyTask.TaskID,
+		ReportID:      emptyTask.ReportID,
+		Task:          BuildReportTaskSnapshot(emptyTask),
+		GeneratedAt:   t2,
+	}
+	require.NoError(t, s.FinalizeTask(ctx, emptyTask, emptyReport))
+	savedEmpty, err := s.GetReportByID(ctx, emptyTask.ReportID)
+	require.NoError(t, err)
+	require.NotNil(t, savedEmpty.Timeline)
+	require.Empty(t, savedEmpty.Timeline)
+	require.NotNil(t, savedEmpty.Errors)
+	require.Empty(t, savedEmpty.Errors)
+
+	// Verify dialect mapping: SQLite/PG -> TEXT.
+	require.Equal(t, "TEXT", longText("").GormDBDataType(db, nil))
 }
