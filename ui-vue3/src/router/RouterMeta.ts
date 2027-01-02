@@ -22,6 +22,7 @@ export interface RouterMeta extends RouteMeta {
   icon?: string
   hidden?: boolean
   skip?: boolean
+  keepSubmenu?: boolean
   tab_parent?: boolean
   tab?: boolean
   _router_key?: string

@@ -20,7 +20,6 @@
       mode="inline"
       :selectedKeys="selectedKeys"
       :open-keys="openKeys"
-      @select="selectMenu"
       :items="items"
       @click="handleClick"
     >
@@ -63,10 +62,6 @@ function loadOpenedKeys() {
 }
 
 loadOpenedKeys()
-
-function selectMenu(e: any) {
-  selectedKeys[0] = e.key
-}
 
 function getItem(
   label: any,
@@ -114,7 +109,7 @@ function prepareRoutes(
     if (!r.meta?.hidden) {
       if (!r.children || r.children.length === 0 || r.meta?.tab_parent) {
         arr2.push(getItem(r.name, r.path, r.meta?._router_key, r.meta?.icon))
-      } else if (r.children.length === 1) {
+      } else if (r.children.length === 1 && !r.meta?.keepSubmenu) {
         arr2.push(
           getItem(r.children[0].name, r.path, r.meta?._router_key, r.children[0].meta?.icon)
         )

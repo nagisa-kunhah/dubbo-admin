@@ -169,6 +169,12 @@
                     >
                       发起请求
                     </a-button>
+                    <a-button
+                      size="large"
+                      :disabled="!instanceName || !currentMethodDetail"
+                      @click="transfer"
+                      >{{ $t('loadtestDomain.transfer') }}</a-button
+                    >
                   </a-col>
                 </a-row>
               </div>
@@ -204,7 +210,8 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { setDraft } from './loadtest/payload'
+import { useRouter, useRoute } from 'vue-router'
 import MonacoEditor from '@/components/editor/MonacoEditor.vue'
 import {
   ClockCircleOutlined,
@@ -260,6 +267,32 @@ interface ProviderInstance {
 }
 
 const route = useRoute()
+const router = useRouter()
+async function transfer() {
+  const m = currentMethodDetail.value
+  if (!m || !instanceName.value) return
+  setDraft({
+    scope: JSON.stringify([meshStore.mesh, serviceName.value, group.value, version.value]),
+    method: m.methodName,
+    signature: m.signature,
+    instance: instanceName.value,
+    args: requestValue.value,
+    timeout: timeout.value || 3000,
+    attachments: attachmentsList.value.map(({ key, value }) => ({ key, value }))
+  })
+  try {
+    if (
+      await router.push({
+        name: 'loadtest',
+        query: { serviceName: serviceName.value, group: group.value, version: version.value }
+      })
+    )
+      setDraft()
+  } catch (err) {
+    setDraft()
+    throw err
+  }
+}
 const meshStore = useMeshStore()
 const serviceName = computed(() => route.params.pathId as string)
 const group = computed(() => (route.params.group as string) || '')
