@@ -20,6 +20,12 @@ package loadtest
 import (
 	"context"
 	"errors"
+	"fmt"
+)
+
+const (
+	defaultListTasksPageSize = 20
+	maxListTasksPageSize     = 200
 )
 
 var (
@@ -42,11 +48,60 @@ type Store interface {
 	MarkIncompleteTasksInterrupted(ctx context.Context, reason string) (int64, error)
 }
 
+func normalizeListPagination(offset, pageSize int) (int, int) {
+	if offset < 0 {
+		offset = 0
+	}
+	if pageSize <= 0 {
+		pageSize = defaultListTasksPageSize
+	} else if pageSize > maxListTasksPageSize {
+		pageSize = maxListTasksPageSize
+	}
+	return offset, pageSize
+}
+
 func validateFinalization(task *Task, report *Report) error {
-	if task == nil || !task.Status.IsTerminal() || task.TaskID == "" || task.ReportID == "" ||
-		report == nil || report.Live || report.TaskID != task.TaskID || report.ReportID != task.ReportID ||
-		report.Task.TaskID != task.TaskID || report.Task.Status != task.Status {
-		return errors.New("loadtest: expected matching terminal task and report")
+	if task == nil {
+		return errors.New("loadtest: task is nil")
+	}
+	if !task.Status.IsTerminal() {
+		return fmt.Errorf("loadtest: task status %q is not terminal", task.Status)
+	}
+	if task.TaskID == "" {
+		return errors.New("loadtest: taskId is empty")
+	}
+	if task.ReportID == "" {
+		return errors.New("loadtest: reportId is empty")
+	}
+	if report == nil {
+		return errors.New("loadtest: report is nil")
+	}
+	if report.Live {
+		return errors.New("loadtest: final report must not be live")
+	}
+	if report.TaskID != task.TaskID {
+		return fmt.Errorf("loadtest: report taskId %q does not match taskId %q", report.TaskID, task.TaskID)
+	}
+	if report.ReportID != task.ReportID {
+		return fmt.Errorf("loadtest: report reportId %q does not match reportId %q", report.ReportID, task.ReportID)
+	}
+	if report.Task.TaskID != task.TaskID || report.Task.Status != task.Status {
+		return fmt.Errorf("loadtest: report task snapshot (%q, %q) does not match task (%q, %q)",
+			report.Task.TaskID, report.Task.Status, task.TaskID, task.Status)
+	}
+	if report.HasMeasurement != task.HasMeasurement {
+		return fmt.Errorf("loadtest: report hasMeasurement (%v) does not match task hasMeasurement (%v)",
+			report.HasMeasurement, task.HasMeasurement)
+	}
+	if report.IsPartial != task.IsPartial {
+		return fmt.Errorf("loadtest: report isPartial (%v) does not match task isPartial (%v)",
+			report.IsPartial, task.IsPartial)
+	}
+	if report.HasMeasurement && report.Summary == nil {
+		return errors.New("loadtest: report with hasMeasurement=true must include summary")
+	}
+	if !report.HasMeasurement && report.Summary != nil {
+		return errors.New("loadtest: report with hasMeasurement=false must not include summary")
 	}
 	return nil
 }

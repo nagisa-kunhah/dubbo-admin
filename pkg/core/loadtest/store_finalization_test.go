@@ -267,3 +267,17 @@ func TestFinalizeTaskRetryReplaceAndCrossTaskConflict(t *testing.T) {
 		})
 	}
 }
+
+func TestGormStoreContract(t *testing.T) {
+	runStoreContractSuite(t, func(t *testing.T) Store {
+		db, err := gorm.Open(sqlite.Open(":memory:"))
+		require.NoError(t, err)
+		pool, err := db.DB()
+		require.NoError(t, err)
+		pool.SetMaxOpenConns(1)
+		t.Cleanup(func() { pool.Close() })
+		s, err := NewGormStore(db)
+		require.NoError(t, err)
+		return s
+	})
+}

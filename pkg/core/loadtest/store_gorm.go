@@ -225,14 +225,7 @@ func (s *GormStore) ListTasks(ctx context.Context, filter ListTasksFilter) (*Tas
 		return nil, err
 	}
 
-	offset := filter.PageOffset
-	if offset < 0 {
-		offset = 0
-	}
-	pageSize := filter.PageSize
-	if pageSize <= 0 {
-		pageSize = 20
-	}
+	offset, pageSize := normalizeListPagination(filter.PageOffset, filter.PageSize)
 
 	var records []taskRecord
 	if err := query.Order("created_at DESC, task_id DESC").Offset(offset).Limit(pageSize).Find(&records).Error; err != nil {
@@ -372,10 +365,13 @@ func (s *GormStore) GetReportByTaskID(ctx context.Context, taskID string) (*Repo
 	if err != nil {
 		return nil, err
 	}
-	return s.hydrateReport(ctx, &rec)
+	return s.hydrateReport(&rec)
 }
 
 func (s *GormStore) GetReportByID(ctx context.Context, reportID string) (*Report, error) {
+	if reportID == "" {
+		return nil, ErrReportNotFound
+	}
 	var rec reportRecord
 	err := s.db.WithContext(ctx).Where("report_id = ?", reportID).First(&rec).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -384,10 +380,10 @@ func (s *GormStore) GetReportByID(ctx context.Context, reportID string) (*Report
 	if err != nil {
 		return nil, err
 	}
-	return s.hydrateReport(ctx, &rec)
+	return s.hydrateReport(&rec)
 }
 
-func (s *GormStore) hydrateReport(_ context.Context, rec *reportRecord) (*Report, error) {
+func (s *GormStore) hydrateReport(rec *reportRecord) (*Report, error) {
 	var taskSnap ReportTaskSnapshot
 	if err := json.Unmarshal([]byte(rec.TaskSnapshotJSON), &taskSnap); err != nil {
 		return nil, err
@@ -444,8 +440,9 @@ func (s *GormStore) hydrateReport(_ context.Context, rec *reportRecord) (*Report
 }
 
 func (s *GormStore) MarkIncompleteTasksInterrupted(ctx context.Context, reason string) (int64, error) {
-	statuses := make([]string, 0, len(NonTerminalStatuses()))
-	for _, st := range NonTerminalStatuses() {
+	nonTerminal := NonTerminalStatuses()
+	statuses := make([]string, 0, len(nonTerminal))
+	for _, st := range nonTerminal {
 		statuses = append(statuses, string(st))
 	}
 	now := time.Now().UTC()
@@ -454,7 +451,7 @@ func (s *GormStore) MarkIncompleteTasksInterrupted(ctx context.Context, reason s
 		Updates(map[string]any{
 			"status":        string(StatusInterrupted),
 			"is_partial":    true,
-			"error_message": reason,
+			"error_message": gorm.Expr("CASE WHEN error_message = '' OR error_message IS NULL THEN ? ELSE error_message END", reason),
 			"finished_at":   &now,
 			"updated_at":    now,
 		})

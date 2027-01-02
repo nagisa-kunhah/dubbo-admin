@@ -18,6 +18,8 @@
 package loadtest
 
 import (
+	"math"
+	"sync"
 	"testing"
 	"time"
 )
@@ -159,5 +161,84 @@ func TestAggregatorBuildReportNilTask(t *testing.T) {
 	rep := agg.BuildReport(nil, "r-nil", true)
 	if rep == nil || rep.ReportID != "r-nil" || rep.TaskID != "" || rep.HasMeasurement {
 		t.Fatalf("unexpected nil-task report: %+v", rep)
+	}
+}
+
+func TestAggregatorPercentilesLiveAndInvalidLatencies(t *testing.T) {
+	agg := NewAggregator(1)
+	base := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+
+	// Invalid latencies (negative, NaN, +Inf, -Inf) must clamp to 0.
+	agg.Record(Sample{CompletedAt: base, LatencyMs: -5, Phase: PhaseMeasurement, Outcome: OutcomeSuccess})
+	agg.Record(Sample{CompletedAt: base.Add(500 * time.Millisecond), LatencyMs: math.NaN(), Phase: PhaseMeasurement, Outcome: OutcomeSuccess})
+	agg.Record(Sample{CompletedAt: base.Add(1000 * time.Millisecond), LatencyMs: math.Inf(1), Phase: PhaseMeasurement, Outcome: OutcomeSuccess})
+	agg.Record(Sample{CompletedAt: base.Add(1500 * time.Millisecond), LatencyMs: math.Inf(-1), Phase: PhaseMeasurement, Outcome: OutcomeSuccess})
+	agg.Record(Sample{CompletedAt: base.Add(2000 * time.Millisecond), LatencyMs: 100, Phase: PhaseMeasurement, Outcome: OutcomeSuccess})
+
+	// Sorted latencies: [0, 0, 0, 0, 100] over 2000ms (2s) -> avg=20, p50=0, p95=80, p99=96, rps=2.5
+	task := &Task{TaskID: "t1", Name: "metrics", Engine: EngineNameK6, Status: StatusRunning, CreatedAt: base, UpdatedAt: base}
+	rep := agg.BuildReport(task, "r-final", false)
+	if rep.Summary == nil {
+		t.Fatalf("expected non-nil summary")
+	}
+	if rep.Summary.MeasuredDurationMs != 2000 {
+		t.Fatalf("MeasuredDurationMs = %d, want 2000", rep.Summary.MeasuredDurationMs)
+	}
+	if rep.Summary.ThroughputRPS != 2.5 {
+		t.Fatalf("ThroughputRPS = %v, want 2.5", rep.Summary.ThroughputRPS)
+	}
+	if rep.Summary.AvgLatencyMs != 20 || rep.Summary.MinLatencyMs != 0 || rep.Summary.MaxLatencyMs != 100 {
+		t.Fatalf("unexpected avg/min/max: %+v", rep.Summary)
+	}
+	if rep.Summary.P50LatencyMs != 0 || rep.Summary.P95LatencyMs != 80 || rep.Summary.P99LatencyMs != 96 {
+		t.Fatalf("unexpected percentiles: p50=%v p95=%v p99=%v", rep.Summary.P50LatencyMs, rep.Summary.P95LatencyMs, rep.Summary.P99LatencyMs)
+	}
+
+	// Live report extends endTime to now (strictly > measureEnd for historical base).
+	liveRep := agg.BuildReport(task, "r-live", true)
+	if !liveRep.Live || liveRep.Summary == nil || liveRep.Summary.MeasuredDurationMs <= rep.Summary.MeasuredDurationMs {
+		t.Fatalf("expected live report duration > %d, got %+v", rep.Summary.MeasuredDurationMs, liveRep.Summary)
+	}
+}
+
+func TestAggregatorConcurrentRecordAndBuildReport(t *testing.T) {
+	agg := NewAggregator(1)
+	base := time.Now().UTC().Add(-2 * time.Second)
+	task := &Task{TaskID: "t-race", Name: "concurrent", Engine: EngineNameK6, Status: StatusRunning, CreatedAt: base, UpdatedAt: base}
+
+	var wg sync.WaitGroup
+	for w := 0; w < 4; w++ {
+		wg.Add(1)
+		go func(worker int) {
+			defer wg.Done()
+			for i := 0; i < 200; i++ {
+				outcome := OutcomeSuccess
+				errCode := ""
+				if i%10 == 0 {
+					outcome = OutcomeTimeout
+					errCode = "TIMEOUT"
+				}
+				agg.Record(Sample{
+					CompletedAt: base.Add(time.Duration(i*5) * time.Millisecond),
+					LatencyMs:   float64(worker*10 + i%50),
+					Phase:       PhaseMeasurement,
+					Outcome:     outcome,
+					ErrorCode:   errCode,
+				})
+			}
+		}(w)
+	}
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 50; i++ {
+			_ = agg.BuildReport(task, "r-live", true)
+		}
+	}()
+	wg.Wait()
+
+	final := agg.BuildReport(task, "r-final", false)
+	if final.Summary == nil || final.Summary.TotalRequests != 800 {
+		t.Fatalf("expected 800 total requests, got %+v", final.Summary)
 	}
 }

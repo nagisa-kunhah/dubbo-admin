@@ -21,6 +21,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"sync"
@@ -54,10 +55,7 @@ func (s *MemoryStore) CreateTask(_ context.Context, task *Task) error {
 	if task == nil || task.TaskID != "" {
 		return fmt.Errorf("new task must have no ID")
 	}
-	cloned, err := cloneTask(task)
-	if err != nil {
-		return err
-	}
+	cloned := cloneTask(task)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.lastTaskID++
@@ -68,13 +66,13 @@ func (s *MemoryStore) CreateTask(_ context.Context, task *Task) error {
 }
 
 func (s *MemoryStore) UpdateTask(_ context.Context, task *Task) error {
-	if task == nil || task.TaskID == "" {
-		return fmt.Errorf("task or taskId is empty")
+	if task == nil {
+		return fmt.Errorf("task is nil")
 	}
-	cloned, err := cloneTask(task)
-	if err != nil {
-		return err
+	if task.TaskID == "" {
+		return ErrTaskNotFound
 	}
+	cloned := cloneTask(task)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if _, exists := s.tasks[cloned.TaskID]; !exists {
@@ -91,7 +89,7 @@ func (s *MemoryStore) GetTask(_ context.Context, taskID string) (*Task, error) {
 	if !exists {
 		return nil, ErrTaskNotFound
 	}
-	return cloneTask(task)
+	return cloneTask(task), nil
 }
 
 func (s *MemoryStore) ListTasks(_ context.Context, filter ListTasksFilter) (*TaskPageResult, error) {
@@ -113,12 +111,7 @@ func (s *MemoryStore) ListTasks(_ context.Context, filter ListTasksFilter) (*Tas
 		if filter.Status != "" && task.Status != filter.Status {
 			continue
 		}
-		cloned, err := cloneTask(task)
-		if err != nil {
-			s.mu.RUnlock()
-			return nil, err
-		}
-		matched = append(matched, cloned)
+		matched = append(matched, task)
 	}
 	s.mu.RUnlock()
 
@@ -134,14 +127,7 @@ func (s *MemoryStore) ListTasks(_ context.Context, filter ListTasksFilter) (*Tas
 	})
 
 	total := int64(len(matched))
-	offset := filter.PageOffset
-	if offset < 0 {
-		offset = 0
-	}
-	pageSize := filter.PageSize
-	if pageSize <= 0 {
-		pageSize = 20
-	}
+	offset, pageSize := normalizeListPagination(filter.PageOffset, filter.PageSize)
 	if offset >= len(matched) {
 		return &TaskPageResult{Total: total, Items: []*Task{}}, nil
 	}
@@ -149,9 +135,13 @@ func (s *MemoryStore) ListTasks(_ context.Context, filter ListTasksFilter) (*Tas
 	if end > len(matched) {
 		end = len(matched)
 	}
+	items := make([]*Task, 0, end-offset)
+	for _, task := range matched[offset:end] {
+		items = append(items, cloneTask(task))
+	}
 	return &TaskPageResult{
 		Total: total,
-		Items: matched[offset:end],
+		Items: items,
 	}, nil
 }
 
@@ -159,14 +149,8 @@ func (s *MemoryStore) FinalizeTask(_ context.Context, task *Task, report *Report
 	if err := validateFinalization(task, report); err != nil {
 		return err
 	}
-	final, err := cloneTask(task)
-	if err != nil {
-		return err
-	}
-	cloned, err := cloneReport(report)
-	if err != nil {
-		return err
-	}
+	final := cloneTask(task)
+	cloned := cloneReport(report)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if _, ok := s.tasks[final.TaskID]; !ok {
@@ -196,17 +180,20 @@ func (s *MemoryStore) GetReportByTaskID(_ context.Context, taskID string) (*Repo
 	if !ok {
 		return nil, ErrReportNotFound
 	}
-	return cloneReport(report)
+	return cloneReport(report), nil
 }
 
 func (s *MemoryStore) GetReportByID(_ context.Context, reportID string) (*Report, error) {
+	if reportID == "" {
+		return nil, ErrReportNotFound
+	}
 	s.mu.RLock()
 	report, ok := s.reportsByID[reportID]
 	s.mu.RUnlock()
 	if !ok {
 		return nil, ErrReportNotFound
 	}
-	return cloneReport(report)
+	return cloneReport(report), nil
 }
 
 func (s *MemoryStore) MarkIncompleteTasksInterrupted(_ context.Context, reason string) (int64, error) {
@@ -232,20 +219,20 @@ func (s *MemoryStore) MarkIncompleteTasksInterrupted(_ context.Context, reason s
 	return count, nil
 }
 
-func cloneTask(task *Task) (*Task, error) {
+func cloneTask(task *Task) *Task {
 	if task == nil {
-		return nil, nil
+		return nil
 	}
-	data, err := json.Marshal(task)
-	if err != nil {
-		return nil, err
-	}
-	var out Task
-	if err := json.Unmarshal(data, &out); err != nil {
-		return nil, err
-	}
+	out := *task
+	out.Target.ParameterTypes = slices.Clone(task.Target.ParameterTypes)
 	out.Payload = clonePayloadConfig(task.Payload)
-	return &out, nil
+	out.Summary = cloneReportSummary(task.Summary)
+	out.CreatedAt = task.CreatedAt.UTC()
+	out.StartedAt = cloneTimePtr(task.StartedAt)
+	out.MeasuredStartedAt = cloneTimePtr(task.MeasuredStartedAt)
+	out.FinishedAt = cloneTimePtr(task.FinishedAt)
+	out.UpdatedAt = task.UpdatedAt.UTC()
+	return &out
 }
 
 func clonePayloadConfig(src PayloadConfig) PayloadConfig {
@@ -272,17 +259,34 @@ func clonePayloadConfig(src PayloadConfig) PayloadConfig {
 	return out
 }
 
-func cloneReport(report *Report) (*Report, error) {
+func cloneReportSummary(src *ReportSummary) *ReportSummary {
+	if src == nil {
+		return nil
+	}
+	cp := *src
+	return &cp
+}
+
+func cloneReportTaskSnapshot(src ReportTaskSnapshot) ReportTaskSnapshot {
+	out := src
+	out.Target.ParameterTypes = slices.Clone(src.Target.ParameterTypes)
+	out.CreatedAt = src.CreatedAt.UTC()
+	out.StartedAt = cloneTimePtr(src.StartedAt)
+	out.MeasuredStartedAt = cloneTimePtr(src.MeasuredStartedAt)
+	out.FinishedAt = cloneTimePtr(src.FinishedAt)
+	out.UpdatedAt = src.UpdatedAt.UTC()
+	return out
+}
+
+func cloneReport(report *Report) *Report {
 	if report == nil {
-		return nil, nil
+		return nil
 	}
-	data, err := json.Marshal(report)
-	if err != nil {
-		return nil, err
-	}
-	var out Report
-	if err := json.Unmarshal(data, &out); err != nil {
-		return nil, err
-	}
-	return &out, nil
+	out := *report
+	out.Task = cloneReportTaskSnapshot(report.Task)
+	out.Summary = cloneReportSummary(report.Summary)
+	out.Timeline = normalizeTimeline(report.Timeline)
+	out.Errors = normalizeErrorStats(report.Errors)
+	out.GeneratedAt = report.GeneratedAt.UTC()
+	return &out
 }
