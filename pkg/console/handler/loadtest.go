@@ -25,6 +25,7 @@ import (
 	"github.com/gin-contrib/sessions"
 	"github.com/gin-gonic/gin"
 
+	"github.com/apache/dubbo-admin/pkg/console/auth"
 	consolectx "github.com/apache/dubbo-admin/pkg/console/context"
 	"github.com/apache/dubbo-admin/pkg/console/model"
 	"github.com/apache/dubbo-admin/pkg/console/service"
@@ -149,9 +150,9 @@ func currentLoadTestUser(c *gin.Context) string {
 	if _, exists := c.Get(sessions.DefaultKey); !exists {
 		return "system:unknown"
 	}
-	session := sessions.Default(c)
-	if user, ok := session.Get("user").(string); ok && strings.TrimSpace(user) != "" {
-		return strings.TrimSpace(user)
+	principal, err := auth.PrincipalFromSession(sessions.Default(c))
+	if err != nil || strings.TrimSpace(principal.Subject) == "" {
+		return "system:unknown"
 	}
-	return "system:unknown"
+	return strings.TrimSpace(principal.Subject)
 }

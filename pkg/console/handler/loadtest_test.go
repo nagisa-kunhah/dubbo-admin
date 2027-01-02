@@ -26,10 +26,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gin-contrib/sessions"
+	"github.com/gin-contrib/sessions/cookie"
 	"github.com/gin-gonic/gin"
 
 	appcfg "github.com/apache/dubbo-admin/pkg/config/app"
 	loadtestcfg "github.com/apache/dubbo-admin/pkg/config/loadtest"
+	"github.com/apache/dubbo-admin/pkg/console/auth"
 	"github.com/apache/dubbo-admin/pkg/console/counter"
 	"github.com/apache/dubbo-admin/pkg/core/loadtest"
 	"github.com/apache/dubbo-admin/pkg/core/lock"
@@ -97,6 +100,11 @@ func TestLoadTestHandlersLifecycle(t *testing.T) {
 
 	cs := loadTestHandlerTestContext{mgr: mgr}
 	r := gin.New()
+	r.Use(sessions.Sessions("test", cookie.NewStore([]byte("test-key"))), func(c *gin.Context) {
+		if err := auth.PutPrincipal(sessions.Default(c), auth.Principal{Subject: "github:123", Username: "octocat"}); err != nil {
+			t.Fatal(err)
+		}
+	})
 	g := r.Group("/api/v1/loadtest")
 	g.GET("/engines", GetLoadTestEngines(cs))
 	g.POST("/tasks", CreateLoadTestTask(cs))
@@ -141,6 +149,9 @@ func TestLoadTestHandlersLifecycle(t *testing.T) {
 	}
 	if createResp.Code != "Success" || createResp.Data.TaskID == "" {
 		t.Fatalf("unexpected create resp: %+v", createResp)
+	}
+	if got := createResp.Data.CreatedBy; got != "github:123" {
+		t.Fatalf("createdBy = %q, want github:123", got)
 	}
 	taskID := createResp.Data.TaskID
 
@@ -197,5 +208,32 @@ func TestLoadTestHandlersLifecycle(t *testing.T) {
 	}
 	if listResp.Code != "Success" || listResp.Data.Total != 1 || len(listResp.Data.Items) != 1 {
 		t.Fatalf("unexpected list resp: %+v", listResp)
+	}
+}
+
+func TestCurrentLoadTestUser(t *testing.T) {
+	r := gin.New()
+	r.GET("/no-session", func(c *gin.Context) {
+		if got := currentLoadTestUser(c); got != "system:unknown" {
+			t.Errorf("without middleware: got %q", got)
+		}
+	})
+	r.Use(sessions.Sessions("test", cookie.NewStore([]byte("test-key"))))
+	r.GET("/session", func(c *gin.Context) {
+		s := sessions.Default(c)
+		if got := currentLoadTestUser(c); got != "system:unknown" {
+			t.Errorf("empty session: got %q", got)
+		}
+		s.Set(auth.LegacyUserSessionKey, "admin")
+		if got := currentLoadTestUser(c); got != "local:admin" {
+			t.Errorf("legacy session: got %q, want local:admin", got)
+		}
+		s.Set(auth.PrincipalSessionKey, "{")
+		if got := currentLoadTestUser(c); got != "system:unknown" {
+			t.Errorf("malformed principal with stale user: got %q", got)
+		}
+	})
+	for _, path := range []string{"/no-session", "/session"} {
+		r.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, path, nil))
 	}
 }
