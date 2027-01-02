@@ -32,3 +32,15 @@ it('consumes debug input once within its service scope', () => {
   expect(takeDraft('a')).toEqual(d)
   expect(takeDraft('a')).toBeUndefined()
 })
+
+it('blocks unsafe numbers in fixed inputs and every JSONL row before submission', () => {
+  for (const id of ['9007199254740993', '-9007199254740993', '9007199254740993.0', '9007199254740993e0']) {
+    const row = `[{"items":[{"id":${id}}]}]`
+    expect(parsePayload(row, false, 1)).toEqual({ errorLine: 1, unsafe: true })
+    expect(parsePayload('[1]\n' + row, true, 1)).toEqual({ errorLine: 2, unsafe: true })
+  }
+  expect(parsePayload('[9007199254740991,"9007199254740993"]', false, 2)).toEqual({
+    first: [Number.MAX_SAFE_INTEGER, '9007199254740993'],
+    rows: 1
+  })
+})

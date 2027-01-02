@@ -660,6 +660,7 @@ const words: I18nType = {
     transfer: 'Use in load test',
     advanced: 'Advanced settings',
     validate: 'Validate arguments',
+    unsafeNumber: 'Line {line} contains a number outside the safe integer range. Check the value before submitting.',
     invalid: 'Expected a JSON array of {count} arguments at line {line}',
     valid: 'Validated {rows} rows',
     plan: '{n} VUs · warm-up {w}s (excluded) · measurement {d}s · timeout {timeout} ms',

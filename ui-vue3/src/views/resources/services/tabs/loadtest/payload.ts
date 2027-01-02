@@ -21,7 +21,12 @@ export function parsePayload(text: string, jsonl: boolean, count: number) {
   for (const [index, line] of lines.entries()) {
     if (!line.trim() && jsonl) continue
     try {
-      const value = JSON.parse(line)
+      let unsafe = false
+      const value = JSON.parse(line, (_, item) => {
+        if (typeof item === 'number' && Math.abs(item) > Number.MAX_SAFE_INTEGER) unsafe = true
+        return item
+      })
+      if (unsafe) return { errorLine: index + 1, unsafe: true } as const
       if (!Array.isArray(value) || value.length !== count) throw Error()
       first ??= value
       rows++

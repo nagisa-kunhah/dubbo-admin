@@ -649,6 +649,7 @@ const words: I18nType = {
     transfer: '带入压测',
     advanced: '高级设置',
     validate: '校验参数',
+    unsafeNumber: '第 {line} 行包含超出浏览器安全整数范围的数字，已阻止提交以避免精度丢失。',
     invalid: '第 {line} 行应为含 {count} 个参数的 JSON 数组',
     valid: '结构校验通过，共 {rows} 组',
     plan: '{n} 并发 · 预热 {w} 秒（不计入报告）· 测量 {d} 秒 · 超时 {timeout} ms',

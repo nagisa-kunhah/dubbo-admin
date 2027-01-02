@@ -495,6 +495,7 @@ function parseFirstArgsRow(show = false) {
     []
   ).length
   const result = parsePayload(jsonl ? form.datasetText : form.fixedArgsText, jsonl, count)
+  if ('unsafe' in result) throw Error(t('loadtestDomain.unsafeNumber', { line: result.errorLine }))
   if (!result.first) throw Error(t('loadtestDomain.invalid', { line: result.errorLine, count }))
   if (show) message.success(t('loadtestDomain.valid', { rows: result.rows }))
   return result.first
