@@ -208,15 +208,18 @@ func (s *MemoryStore) MarkIncompleteTasksInterrupted(_ context.Context, reason s
 	defer s.mu.Unlock()
 	now := time.Now().UTC()
 	var count int64
-	for _, task := range s.tasks {
+	for id, task := range s.tasks {
 		if !task.Status.IsTerminal() {
-			task.Status = StatusInterrupted
-			task.IsPartial = true
-			if task.ErrorMessage == "" {
-				task.ErrorMessage = reason
+			updated := *task
+			updated.Status = StatusInterrupted
+			updated.IsPartial = true
+			if updated.ErrorMessage == "" {
+				updated.ErrorMessage = reason
 			}
-			task.FinishedAt = &now
-			task.UpdatedAt = now
+			finishedAt := now
+			updated.FinishedAt = &finishedAt
+			updated.UpdatedAt = now
+			s.tasks[id] = &updated
 			count++
 		}
 	}
@@ -227,7 +230,6 @@ func cloneTask(task *Task) (*Task, error) {
 	if task == nil {
 		return nil, nil
 	}
-	payloadCopy := task.Payload
 	data, err := json.Marshal(task)
 	if err != nil {
 		return nil, err
@@ -236,8 +238,32 @@ func cloneTask(task *Task) (*Task, error) {
 	if err := json.Unmarshal(data, &out); err != nil {
 		return nil, err
 	}
-	out.Payload = payloadCopy
+	out.Payload = clonePayloadConfig(task.Payload)
 	return &out, nil
+}
+
+func clonePayloadConfig(src PayloadConfig) PayloadConfig {
+	out := PayloadConfig{
+		Mode:        src.Mode,
+		DatasetText: src.DatasetText,
+	}
+	if src.Args != nil {
+		out.Args = make([]json.RawMessage, len(src.Args))
+		for i, arg := range src.Args {
+			if arg != nil {
+				cp := make(json.RawMessage, len(arg))
+				copy(cp, arg)
+				out.Args[i] = cp
+			}
+		}
+	}
+	if src.Attachments != nil {
+		out.Attachments = make(map[string]string, len(src.Attachments))
+		for k, v := range src.Attachments {
+			out.Attachments[k] = v
+		}
+	}
+	return out
 }
 
 func cloneReport(report *Report) (*Report, error) {
