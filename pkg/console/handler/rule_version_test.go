@@ -33,6 +33,7 @@ import (
 	appcfg "github.com/apache/dubbo-admin/pkg/config/app"
 	"github.com/apache/dubbo-admin/pkg/console/counter"
 	"github.com/apache/dubbo-admin/pkg/console/model"
+	"github.com/apache/dubbo-admin/pkg/core/loadtest"
 	"github.com/apache/dubbo-admin/pkg/core/lock"
 	"github.com/apache/dubbo-admin/pkg/core/manager"
 	coremodel "github.com/apache/dubbo-admin/pkg/core/resource/model"
@@ -49,6 +50,7 @@ func (ruleVersionHandlerTestContext) Config() appcfg.AdminConfig               {
 func (ruleVersionHandlerTestContext) AppContext() context.Context              { return context.Background() }
 func (ruleVersionHandlerTestContext) LockManager() lock.Lock                   { return nil }
 func (c ruleVersionHandlerTestContext) RuleVersioning() *versioning.Service    { return c.versioningSvc }
+func (ruleVersionHandlerTestContext) LoadTestManager() *loadtest.Manager       { return nil }
 
 func testGinContext() (*gin.Context, *httptest.ResponseRecorder) {
 	gin.SetMode(gin.TestMode)
