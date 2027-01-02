@@ -172,6 +172,12 @@ func (s *MemoryStore) FinalizeTask(_ context.Context, task *Task, report *Report
 	if _, ok := s.tasks[final.TaskID]; !ok {
 		return ErrTaskNotFound
 	}
+	if existing, ok := s.reportsByID[cloned.ReportID]; ok && existing.TaskID != cloned.TaskID {
+		return fmt.Errorf("loadtest: report %q already belongs to task %s", cloned.ReportID, existing.TaskID)
+	}
+	if oldReportID, ok := s.reportByTask[cloned.TaskID]; ok && oldReportID != cloned.ReportID {
+		delete(s.reportsByID, oldReportID)
+	}
 	s.tasks[final.TaskID] = final
 	s.reportsByID[cloned.ReportID] = cloned
 	s.reportByTask[cloned.TaskID] = cloned.ReportID

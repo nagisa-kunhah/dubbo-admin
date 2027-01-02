@@ -19,6 +19,7 @@ package loadtest
 
 import (
 	"math"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -26,7 +27,6 @@ import (
 )
 
 type bucketAccum struct {
-	index        int
 	timestamp    time.Time
 	total        int64
 	success      int64
@@ -50,7 +50,6 @@ type Aggregator struct {
 	bucketSeconds int
 	measureStart  time.Time
 	measureEnd    time.Time
-	hasMeasure    bool
 
 	total        int64
 	success      int64
@@ -61,7 +60,7 @@ type Aggregator struct {
 	maxLatencyMs float64
 	latencies    []float64
 
-	buckets map[int]*bucketAccum
+	buckets map[int64]*bucketAccum
 	errors  map[string]*errorAccum
 }
 
@@ -71,7 +70,7 @@ func NewAggregator(bucketSeconds int) *Aggregator {
 	}
 	return &Aggregator{
 		bucketSeconds: bucketSeconds,
-		buckets:       make(map[int]*bucketAccum),
+		buckets:       make(map[int64]*bucketAccum),
 		errors:        make(map[string]*errorAccum),
 	}
 }
@@ -88,12 +87,12 @@ func (a *Aggregator) MarkMeasurementStart(at time.Time) {
 	if a.measureStart.IsZero() {
 		a.measureStart = at
 	}
-	a.hasMeasure = true
 }
 
-// Record ingests one completed RPC sample. Warmup samples are excluded from report statistics.
+// Record ingests one completed RPC sample. Only measurement-phase samples (or samples with
+// an unset phase) are included in report statistics.
 func (a *Aggregator) Record(sample Sample) {
-	if sample.Phase == PhaseWarmup || sample.Phase == PhasePreflight {
+	if sample.Phase != "" && sample.Phase != PhaseMeasurement {
 		return
 	}
 
@@ -115,7 +114,6 @@ func (a *Aggregator) Record(sample Sample) {
 	if completedAt.After(a.measureEnd) {
 		a.measureEnd = completedAt
 	}
-	a.hasMeasure = true
 
 	a.total++
 	a.latencySumMs += latency
@@ -135,42 +133,38 @@ func (a *Aggregator) Record(sample Sample) {
 		if sample.Outcome == OutcomeTimeout {
 			a.timeout++
 		}
-		code := strings.TrimSpace(sample.ErrorCode)
-		if code == "" {
-			code = strings.ToUpper(string(sample.Outcome))
-		}
 		outcome := sample.Outcome
 		if outcome == "" {
 			outcome = OutcomeRPCError
 		}
+		code := strings.TrimSpace(sample.ErrorCode)
+		if code == "" {
+			code = strings.ToUpper(string(outcome))
+		}
+		errMsg := strings.TrimSpace(sample.ErrorMsg)
 		errKey := string(outcome) + ":" + code
 		ea, ok := a.errors[errKey]
 		if !ok {
 			ea = &errorAccum{
 				outcome:       outcome,
 				errorCode:     code,
-				sampleMessage: strings.TrimSpace(sample.ErrorMsg),
+				sampleMessage: errMsg,
 			}
 			a.errors[errKey] = ea
 		}
 		ea.count++
-		if ea.sampleMessage == "" && strings.TrimSpace(sample.ErrorMsg) != "" {
-			ea.sampleMessage = strings.TrimSpace(sample.ErrorMsg)
+		if ea.sampleMessage == "" && errMsg != "" {
+			ea.sampleMessage = errMsg
 		}
 	}
 
-	bucketDur := time.Duration(a.bucketSeconds) * time.Second
-	bucketIdx := int(completedAt.Sub(a.measureStart) / bucketDur)
-	if bucketIdx < 0 {
-		bucketIdx = 0
-	}
-	b, ok := a.buckets[bucketIdx]
+	bucketStartUnix := alignBucketUnix(completedAt, a.bucketSeconds)
+	b, ok := a.buckets[bucketStartUnix]
 	if !ok {
 		b = &bucketAccum{
-			index:     bucketIdx,
-			timestamp: a.measureStart.Add(time.Duration(bucketIdx) * bucketDur).UTC(),
+			timestamp: time.Unix(bucketStartUnix, 0).UTC(),
 		}
-		a.buckets[bucketIdx] = b
+		a.buckets[bucketStartUnix] = b
 	}
 	b.total++
 	b.latencySumMs += latency
@@ -185,11 +179,11 @@ func (a *Aggregator) Record(sample Sample) {
 	}
 }
 
-// HasMeasurement reports whether the task has entered measurement or collected any measurement sample.
+// HasMeasurement reports whether at least one measurement sample has been collected.
 func (a *Aggregator) HasMeasurement() bool {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
-	return a.hasMeasure
+	return a.total > 0
 }
 
 // MeasuredStartedAt returns the UTC timestamp when measurement started, if any.
@@ -208,13 +202,20 @@ func (a *Aggregator) BuildReport(task *Task, reportID string, live bool) *Report
 	a.mu.RLock()
 	defer a.mu.RUnlock()
 
+	var taskID string
+	var isPartial bool
+	if task != nil {
+		taskID = task.TaskID
+		isPartial = task.IsPartial
+	}
+
 	now := time.Now().UTC()
 	report := &Report{
 		SchemaVersion:  ReportSchemaVersion,
 		ReportID:       reportID,
-		TaskID:         task.TaskID,
-		IsPartial:      task.IsPartial,
-		HasMeasurement: a.hasMeasure && a.total > 0,
+		TaskID:         taskID,
+		IsPartial:      isPartial,
+		HasMeasurement: a.total > 0,
 		Live:           live,
 		Task:           BuildReportTaskSnapshot(task),
 		Timeline:       []TimelineBucket{},
@@ -222,7 +223,7 @@ func (a *Aggregator) BuildReport(task *Task, reportID string, live bool) *Report
 		GeneratedAt:    now,
 	}
 
-	if !a.hasMeasure || a.total == 0 {
+	if a.total == 0 {
 		return report
 	}
 
@@ -259,16 +260,18 @@ func (a *Aggregator) BuildReport(task *Task, reportID string, live bool) *Report
 		MeasuredDurationMs: measuredDur.Milliseconds(),
 	}
 
-	// Build sorted timeline buckets.
-	indices := make([]int, 0, len(a.buckets))
-	for idx := range a.buckets {
-		indices = append(indices, idx)
+	// Build sorted timeline buckets aligned to fixed wall-clock boundaries.
+	bucketKeys := make([]int64, 0, len(a.buckets))
+	for ts := range a.buckets {
+		bucketKeys = append(bucketKeys, ts)
 	}
-	sort.Ints(indices)
+	slices.Sort(bucketKeys)
+	stepSec := int64(a.bucketSeconds)
+	originUnix := alignBucketUnix(a.measureStart, a.bucketSeconds)
 	bucketSec := float64(a.bucketSeconds)
-	timeline := make([]TimelineBucket, 0, len(indices))
-	for _, idx := range indices {
-		b := a.buckets[idx]
+	timeline := make([]TimelineBucket, 0, len(bucketKeys))
+	for _, ts := range bucketKeys {
+		b := a.buckets[ts]
 		bLat := make([]float64, len(b.latencies))
 		copy(bLat, b.latencies)
 		sort.Float64s(bLat)
@@ -279,7 +282,7 @@ func (a *Aggregator) BuildReport(task *Task, reportID string, live bool) *Report
 			errRate = float64(b.failure) / float64(b.total)
 		}
 		timeline = append(timeline, TimelineBucket{
-			BucketIndex:   b.index,
+			BucketIndex:   int((ts - originUnix) / stepSec),
 			Timestamp:     b.timestamp.UTC(),
 			TotalRequests: b.total,
 			SuccessCount:  b.success,
@@ -318,6 +321,16 @@ func (a *Aggregator) BuildReport(task *Task, reportID string, live bool) *Report
 	report.Errors = errs
 
 	return report
+}
+
+func alignBucketUnix(t time.Time, bucketSeconds int) int64 {
+	step := int64(bucketSeconds)
+	sec := t.UTC().Unix()
+	rem := sec % step
+	if rem < 0 {
+		rem += step
+	}
+	return sec - rem
 }
 
 func percentileSorted(sorted []float64, p float64) float64 {

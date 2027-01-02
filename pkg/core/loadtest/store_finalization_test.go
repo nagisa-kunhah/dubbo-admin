@@ -160,3 +160,110 @@ func TestGormStoreTwoTableReportJSONRoundTrip(t *testing.T) {
 	// Verify dialect mapping: SQLite/PG -> TEXT.
 	require.Equal(t, "TEXT", longText("").GormDBDataType(db, nil))
 }
+
+func TestFinalizeTaskRetryReplaceAndCrossTaskConflict(t *testing.T) {
+	newStores := []struct {
+		name string
+		make func(t *testing.T) Store
+	}{
+		{
+			name: "memory",
+			make: func(t *testing.T) Store { return NewMemoryStore() },
+		},
+		{
+			name: "gorm",
+			make: func(t *testing.T) Store {
+				db, err := gorm.Open(sqlite.Open(":memory:"))
+				require.NoError(t, err)
+				pool, err := db.DB()
+				require.NoError(t, err)
+				pool.SetMaxOpenConns(1)
+				t.Cleanup(func() { pool.Close() })
+				s, err := NewGormStore(db)
+				require.NoError(t, err)
+				return s
+			},
+		},
+	}
+
+	for _, tc := range newStores {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			s := tc.make(t)
+			now := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+
+			// Missing task UpdateTask returns ErrTaskNotFound.
+			require.ErrorIs(t, s.UpdateTask(ctx, &Task{TaskID: "999", Status: StatusRunning, UpdatedAt: now}), ErrTaskNotFound)
+
+			taskA := &Task{Status: StatusFinalizing, CreatedAt: now, UpdatedAt: now}
+			require.NoError(t, s.CreateTask(ctx, taskA))
+			// Idempotent UpdateTask with unchanged fields succeeds.
+			require.NoError(t, s.UpdateTask(ctx, taskA))
+
+			// First finalize of taskA with rA1.
+			taskA.Status = StatusCompleted
+			taskA.ReportID = "rA1"
+			taskA.HasMeasurement = true
+			taskA.Summary = &ReportSummary{TotalRequests: 10, SuccessCount: 10}
+			repA1 := &Report{
+				SchemaVersion:  ReportSchemaVersion,
+				TaskID:         taskA.TaskID,
+				ReportID:       "rA1",
+				Task:           BuildReportTaskSnapshot(taskA),
+				Summary:        taskA.Summary,
+				HasMeasurement: true,
+				GeneratedAt:    now,
+			}
+			require.NoError(t, s.FinalizeTask(ctx, taskA, repA1))
+
+			// Idempotent retry with same ReportID updates metrics cleanly.
+			taskA.Summary = &ReportSummary{TotalRequests: 12, SuccessCount: 12}
+			repA1.Summary = taskA.Summary
+			require.NoError(t, s.FinalizeTask(ctx, taskA, repA1))
+			gotA, err := s.GetReportByID(ctx, "rA1")
+			require.NoError(t, err)
+			require.Equal(t, int64(12), gotA.Summary.TotalRequests)
+
+			// Re-finalize taskA with a new ReportID replaces old report cleanly.
+			taskA.ReportID = "rA2"
+			repA2 := &Report{
+				SchemaVersion:  ReportSchemaVersion,
+				TaskID:         taskA.TaskID,
+				ReportID:       "rA2",
+				Task:           BuildReportTaskSnapshot(taskA),
+				Summary:        taskA.Summary,
+				HasMeasurement: true,
+				GeneratedAt:    now,
+			}
+			require.NoError(t, s.FinalizeTask(ctx, taskA, repA2))
+			_, err = s.GetReportByID(ctx, "rA1")
+			require.ErrorIs(t, err, ErrReportNotFound)
+			gotA2, err := s.GetReportByTaskID(ctx, taskA.TaskID)
+			require.NoError(t, err)
+			require.Equal(t, "rA2", gotA2.ReportID)
+
+			// Task B attempting to hijack taskA's reportID must fail and leave both intact.
+			taskB := &Task{Status: StatusFinalizing, CreatedAt: now, UpdatedAt: now}
+			require.NoError(t, s.CreateTask(ctx, taskB))
+			taskBFinal := *taskB
+			taskBFinal.Status = StatusCompleted
+			taskBFinal.ReportID = "rA2"
+			repHijack := &Report{
+				SchemaVersion: ReportSchemaVersion,
+				TaskID:        taskBFinal.TaskID,
+				ReportID:      "rA2",
+				Task:          BuildReportTaskSnapshot(&taskBFinal),
+				GeneratedAt:   now,
+			}
+			require.Error(t, s.FinalizeTask(ctx, &taskBFinal, repHijack))
+
+			// Task B must remain in StatusFinalizing, and rA2 must still belong to taskA.
+			currentB, err := s.GetTask(ctx, taskB.TaskID)
+			require.NoError(t, err)
+			require.Equal(t, StatusFinalizing, currentB.Status)
+			stillA, err := s.GetReportByID(ctx, "rA2")
+			require.NoError(t, err)
+			require.Equal(t, taskA.TaskID, stillA.TaskID)
+		})
+	}
+}

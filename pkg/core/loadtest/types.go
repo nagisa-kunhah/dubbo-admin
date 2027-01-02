@@ -19,6 +19,7 @@ package loadtest
 
 import (
 	"encoding/json"
+	"slices"
 	"time"
 )
 
@@ -284,6 +285,8 @@ func BuildReportTaskSnapshot(task *Task) ReportTaskSnapshot {
 	if task == nil {
 		return ReportTaskSnapshot{}
 	}
+	target := task.Target
+	target.ParameterTypes = slices.Clone(task.Target.ParameterTypes)
 	return ReportTaskSnapshot{
 		TaskID:            task.TaskID,
 		Name:              task.Name,
@@ -292,7 +295,7 @@ func BuildReportTaskSnapshot(task *Task) ReportTaskSnapshot {
 		Phase:             task.Phase,
 		ErrorMessage:      task.ErrorMessage,
 		CreatedBy:         task.CreatedBy,
-		Target:            task.Target,
+		Target:            target,
 		Load:              task.Load,
 		PayloadSummary:    task.PayloadSummary,
 		CreatedAt:         task.CreatedAt.UTC(),

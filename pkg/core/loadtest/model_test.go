@@ -44,10 +44,16 @@ func TestStateMachineTransitions(t *testing.T) {
 
 	invalidPairs := [][2]TaskStatus{
 		{StatusCompleted, StatusRunning},
+		{StatusCompleted, StatusCompleted},
 		{StatusStopped, StatusFinalizing},
+		{StatusStopped, StatusStopped},
 		{StatusFailed, StatusCompleted},
+		{StatusFailed, StatusFailed},
+		{StatusInterrupted, StatusInterrupted},
 		{StatusQueued, StatusCompleted},
 		{StatusQueued, StatusRunning},
+		{"", ""},
+		{"unknown", "unknown"},
 	}
 	for _, p := range invalidPairs {
 		if CanTransition(p[0], p[1]) {
@@ -60,11 +66,17 @@ func TestAggregatorFiltersWarmupAndComputesMetrics(t *testing.T) {
 	agg := NewAggregator(1)
 	base := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
 
-	// Warmup samples must be ignored.
+	// Non-measurement phases (warmup, preflight, none, finalizing) must be ignored.
+	agg.MarkMeasurementStart(base)
 	agg.Record(Sample{CompletedAt: base.Add(-2 * time.Second), LatencyMs: 999, Phase: PhaseWarmup, Outcome: OutcomeTimeout, ErrorCode: "TIMEOUT"})
-	agg.Record(Sample{CompletedAt: base.Add(-1 * time.Second), LatencyMs: 500, Phase: PhaseWarmup, Outcome: OutcomeSuccess})
+	agg.Record(Sample{CompletedAt: base.Add(-1 * time.Second), LatencyMs: 500, Phase: PhasePreflight, Outcome: OutcomeSuccess})
+	agg.Record(Sample{CompletedAt: base, LatencyMs: 300, Phase: PhaseNone, Outcome: OutcomeSuccess})
+	agg.Record(Sample{CompletedAt: base, LatencyMs: 400, Phase: PhaseFinalizing, Outcome: OutcomeSuccess})
 	if agg.HasMeasurement() {
-		t.Fatalf("expected HasMeasurement=false when only warmup samples recorded")
+		t.Fatalf("expected HasMeasurement=false before any measurement sample is recorded")
+	}
+	if agg.MeasuredStartedAt() == nil || !agg.MeasuredStartedAt().Equal(base) {
+		t.Fatalf("expected MeasuredStartedAt=%v, got %v", base, agg.MeasuredStartedAt())
 	}
 
 	// Measurement samples across 2 buckets.
@@ -96,5 +108,56 @@ func TestAggregatorFiltersWarmupAndComputesMetrics(t *testing.T) {
 	}
 	if len(rep.Errors) != 2 {
 		t.Fatalf("expected 2 error categories, got %d", len(rep.Errors))
+	}
+}
+
+func TestAggregatorOutOfOrderSamplesStayBucketAligned(t *testing.T) {
+	agg := NewAggregator(1)
+	base := time.Date(2026, 11, 1, 0, 0, 10, 0, time.UTC)
+
+	// Samples arrive out of order: 10.9s, 12.0s, then earlier 10.0s, then another 12.0s.
+	agg.Record(Sample{CompletedAt: base.Add(900 * time.Millisecond), LatencyMs: 10, Phase: PhaseMeasurement, Outcome: OutcomeSuccess})
+	agg.Record(Sample{CompletedAt: base.Add(2000 * time.Millisecond), LatencyMs: 20, Phase: PhaseMeasurement, Outcome: OutcomeSuccess})
+	agg.Record(Sample{CompletedAt: base, LatencyMs: 30, Phase: PhaseMeasurement, Outcome: OutcomeSuccess})
+	agg.Record(Sample{CompletedAt: base.Add(2000 * time.Millisecond), LatencyMs: 40, Phase: PhaseMeasurement, Outcome: OutcomeSuccess})
+
+	task := &Task{TaskID: "t1", Name: "demo", Engine: EngineNameK6, Status: StatusCompleted, CreatedAt: base, UpdatedAt: base}
+	rep := agg.BuildReport(task, "r1", false)
+
+	if len(rep.Timeline) != 2 {
+		t.Fatalf("expected 2 timeline buckets, got %d: %+v", len(rep.Timeline), rep.Timeline)
+	}
+	if rep.Timeline[0].BucketIndex != 0 || !rep.Timeline[0].Timestamp.Equal(base) || rep.Timeline[0].TotalRequests != 2 {
+		t.Fatalf("unexpected bucket 0: %+v", rep.Timeline[0])
+	}
+	if rep.Timeline[1].BucketIndex != 2 || !rep.Timeline[1].Timestamp.Equal(base.Add(2*time.Second)) || rep.Timeline[1].TotalRequests != 2 {
+		t.Fatalf("unexpected bucket 1: %+v", rep.Timeline[1])
+	}
+}
+
+func TestAggregatorEmptyOutcomeDefaultsErrorCode(t *testing.T) {
+	agg := NewAggregator(1)
+	base := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+
+	agg.Record(Sample{CompletedAt: base, LatencyMs: 12, Phase: PhaseMeasurement, ErrorMsg: " connection reset "})
+	agg.Record(Sample{CompletedAt: base, LatencyMs: 15, Phase: PhaseMeasurement, Outcome: OutcomeRPCError})
+
+	task := &Task{TaskID: "t1", Name: "demo", Engine: EngineNameK6, Status: StatusCompleted, CreatedAt: base, UpdatedAt: base}
+	rep := agg.BuildReport(task, "r1", false)
+
+	if len(rep.Errors) != 1 {
+		t.Fatalf("expected 1 merged error category, got %d: %+v", len(rep.Errors), rep.Errors)
+	}
+	got := rep.Errors[0]
+	if got.Outcome != OutcomeRPCError || got.ErrorCode != "RPC_ERROR" || got.Count != 2 || got.SampleMessage != "connection reset" {
+		t.Fatalf("unexpected error stat: %+v", got)
+	}
+}
+
+func TestAggregatorBuildReportNilTask(t *testing.T) {
+	agg := NewAggregator(1)
+	rep := agg.BuildReport(nil, "r-nil", true)
+	if rep == nil || rep.ReportID != "r-nil" || rep.TaskID != "" || rep.HasMeasurement {
+		t.Fatalf("unexpected nil-task report: %+v", rep)
 	}
 }

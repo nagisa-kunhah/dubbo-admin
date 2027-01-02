@@ -71,10 +71,19 @@ func (s TaskStatus) CanStop() bool {
 	}
 }
 
+// IsValid reports whether the status is a known task status.
+func (s TaskStatus) IsValid() bool {
+	if s.IsTerminal() {
+		return true
+	}
+	_, ok := allowedTransitions[s]
+	return ok
+}
+
 // CanTransition reports whether moving from -> to is permitted by the task state machine.
 func CanTransition(from, to TaskStatus) bool {
 	if from == to {
-		return true
+		return from.IsValid() && !from.IsTerminal()
 	}
 	next, ok := allowedTransitions[from]
 	if !ok {

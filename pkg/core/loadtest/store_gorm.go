@@ -27,13 +27,16 @@ import (
 	"time"
 
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 	"gorm.io/gorm/schema"
 )
 
 // longText stores larger JSON payloads as MEDIUMTEXT on MySQL (avoiding the 64 KiB TEXT cap)
 // and TEXT on PostgreSQL/SQLite.
 type longText string
+
+func (longText) GormDataType() string {
+	return "text"
+}
 
 func (longText) GormDBDataType(db *gorm.DB, _ *schema.Field) string {
 	switch db.Dialector.Name() {
@@ -81,7 +84,7 @@ type reportRecord struct {
 	SchemaVersion      string    `gorm:"size:32;not null"`
 	IsPartial          bool      `gorm:"not null"`
 	HasMeasurement     bool      `gorm:"not null"`
-	TaskSnapshotJSON   string    `gorm:"type:text;not null"`
+	TaskSnapshotJSON   longText  `gorm:"not null"`
 	TimelineJSON       longText  `gorm:"not null"`
 	ErrorsJSON         longText  `gorm:"not null"`
 	TotalRequests      int64     `gorm:"not null"`
@@ -127,12 +130,12 @@ func (s *GormStore) IsPersistent() bool {
 }
 
 func (s *GormStore) CreateTask(ctx context.Context, task *Task) error {
+	if task == nil || task.TaskID != "" {
+		return fmt.Errorf("new task must have no ID")
+	}
 	rec, err := toTaskRecord(task)
 	if err != nil {
 		return err
-	}
-	if task.TaskID != "" {
-		return fmt.Errorf("new task must have no ID")
 	}
 	if err := s.db.WithContext(ctx).Create(rec).Error; err != nil {
 		return err
@@ -142,13 +145,16 @@ func (s *GormStore) CreateTask(ctx context.Context, task *Task) error {
 }
 
 func (s *GormStore) UpdateTask(ctx context.Context, task *Task) error {
-	rec, err := toTaskRecord(task)
-	if err != nil {
-		return err
+	if task == nil {
+		return fmt.Errorf("task is nil")
 	}
 	id, ok := parseTaskID(task.TaskID)
 	if !ok {
 		return ErrTaskNotFound
+	}
+	rec, err := toTaskRecord(task)
+	if err != nil {
+		return err
 	}
 	tx := s.db.WithContext(ctx).Model(&taskRecord{}).Where("task_id = ?", id).Updates(map[string]any{
 		"report_id":            rec.ReportID,
@@ -169,7 +175,13 @@ func (s *GormStore) UpdateTask(ctx context.Context, task *Task) error {
 		return tx.Error
 	}
 	if tx.RowsAffected == 0 {
-		return ErrTaskNotFound
+		var count int64
+		if err := s.db.WithContext(ctx).Model(&taskRecord{}).Where("task_id = ?", id).Count(&count).Error; err != nil {
+			return err
+		}
+		if count == 0 {
+			return ErrTaskNotFound
+		}
 	}
 	return nil
 }
@@ -266,7 +278,7 @@ func (s *GormStore) FinalizeTask(ctx context.Context, task *Task, report *Report
 		SchemaVersion:    report.SchemaVersion,
 		IsPartial:        report.IsPartial,
 		HasMeasurement:   report.HasMeasurement,
-		TaskSnapshotJSON: string(taskSnapBytes),
+		TaskSnapshotJSON: longText(taskSnapBytes),
 		TimelineJSON:     longText(timelineBytes),
 		ErrorsJSON:       longText(errorsBytes),
 		ExportStatus:     report.ExportStatus,
@@ -290,14 +302,60 @@ func (s *GormStore) FinalizeTask(ctx context.Context, task *Task, report *Report
 	}
 
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Clauses(clause.OnConflict{
-			Columns:   []clause.Column{{Name: "report_id"}},
-			UpdateAll: true,
-		}).Create(&rec).Error; err != nil {
+		if err := (&GormStore{db: tx}).UpdateTask(ctx, task); err != nil {
 			return err
 		}
 
-		return (&GormStore{db: tx}).UpdateTask(ctx, task)
+		var existing []reportRecord
+		if err := tx.Select("report_id", "task_id").
+			Where("report_id = ? OR task_id = ?", rec.ReportID, rec.TaskID).
+			Find(&existing).Error; err != nil {
+			return err
+		}
+		var byTask *reportRecord
+		for i := range existing {
+			if existing[i].ReportID == rec.ReportID && existing[i].TaskID != rec.TaskID {
+				return fmt.Errorf("loadtest: report %q already belongs to task %d", rec.ReportID, existing[i].TaskID)
+			}
+			if existing[i].TaskID == rec.TaskID {
+				byTask = &existing[i]
+			}
+		}
+		if byTask == nil {
+			return tx.Create(&rec).Error
+		}
+		if byTask.ReportID == rec.ReportID {
+			return tx.Model(&reportRecord{}).
+				Where("report_id = ? AND task_id = ?", rec.ReportID, rec.TaskID).
+				Updates(map[string]any{
+					"schema_version":       rec.SchemaVersion,
+					"is_partial":           rec.IsPartial,
+					"has_measurement":      rec.HasMeasurement,
+					"task_snapshot_json":   rec.TaskSnapshotJSON,
+					"timeline_json":        rec.TimelineJSON,
+					"errors_json":          rec.ErrorsJSON,
+					"total_requests":       rec.TotalRequests,
+					"success_count":        rec.SuccessCount,
+					"failure_count":        rec.FailureCount,
+					"timeout_count":        rec.TimeoutCount,
+					"throughput_rps":       rec.ThroughputRPS,
+					"error_rate":           rec.ErrorRate,
+					"avg_latency_ms":       rec.AvgLatencyMs,
+					"p50_latency_ms":       rec.P50LatencyMs,
+					"p95_latency_ms":       rec.P95LatencyMs,
+					"p99_latency_ms":       rec.P99LatencyMs,
+					"min_latency_ms":       rec.MinLatencyMs,
+					"max_latency_ms":       rec.MaxLatencyMs,
+					"measured_duration_ms": rec.MeasuredDurationMs,
+					"export_status":        rec.ExportStatus,
+					"ai_analysis_status":   rec.AIAnalysisStatus,
+					"generated_at":         rec.GeneratedAt,
+				}).Error
+		}
+		if err := tx.Where("report_id = ? AND task_id = ?", byTask.ReportID, rec.TaskID).Delete(&reportRecord{}).Error; err != nil {
+			return err
+		}
+		return tx.Create(&rec).Error
 	})
 }
 
